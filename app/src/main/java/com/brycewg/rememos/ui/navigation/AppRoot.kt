@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -70,6 +73,7 @@ fun AppRoot(
         syncManager.requestInitialSync(account, client)
     }
 
+    var pendingMessage by rememberSaveable { mutableStateOf<String?>(null) }
     val rootRoute: Route = if (loggedInAccount != null) Route.Shell else Route.Login
     val backStack = rememberNavBackStack<Route>(rootRoute)
     LaunchedEffect(rootRoute) {
@@ -134,6 +138,8 @@ fun AppRoot(
                     val next = Route.Editor(null)
                     if (next !in backStack) backStack.add(next)
                 },
+                pendingMessage = pendingMessage,
+                onPendingMessageShown = { pendingMessage = null },
             )
         }
         entry<Route.Detail> { route ->
@@ -153,11 +159,17 @@ fun AppRoot(
                     localStore = memoLocalStore,
                     taskToggleService = taskToggleService,
                     mutationService = mutationService,
+                    drafts = drafts,
+                    fileStore = fileStore,
                     clientProvider = { accountRepository.currentClient() },
                     onBack = popBack,
                     onEdit = {
                         val next = Route.Editor(route.name)
                         if (next !in backStack) backStack.add(next)
+                    },
+                    onDeleted = { message ->
+                        popBack()
+                        pendingMessage = message
                     },
                 )
             }

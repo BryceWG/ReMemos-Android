@@ -1,6 +1,6 @@
 package com.brycewg.rememos.data.repository
 
-import com.brycewg.rememos.data.attachments.AttachmentFileStore
+import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.local.MemoEntity
 import com.brycewg.rememos.data.local.RoomMemoLocalStore
 import com.brycewg.rememos.data.mapper.parseRfc3339ToEpochMs
@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.util.Locale
+import java.util.UUID
 
 enum class MemoMutationKind {
     SaveEdit,
@@ -60,7 +61,7 @@ data class MemoMutationEvent(
 class MemoMutationService(
     private val coordinator: MemoWriteCoordinator,
     private val drafts: EditorDraftRepository? = null,
-    private val fileStore: AttachmentFileStore? = null,
+    private val fileStore: DraftAttachmentFiles? = null,
 ) {
     private val _events = MutableSharedFlow<MemoMutationEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<MemoMutationEvent> = _events.asSharedFlow()
@@ -72,23 +73,33 @@ class MemoMutationService(
         content: String,
         visibility: String,
         baseUpdateTimeEpochMs: Long,
-        forceOverwrite: Boolean = false,
         submittedDraft: EditorDraft?,
         client: MemosApiClient,
         onResult: ((MemoMutationResult) -> Unit)? = null,
     ): Job? {
-        val job = coordinator.submit(accountKey, name, onResult = { result ->
-            _events.tryEmit(
-                MemoMutationEvent(
-                    accountKey = accountKey,
-                    memoName = name,
-                    kind = MemoMutationKind.SaveEdit,
-                    result = result,
-                    draftKey = submittedDraft?.draftKey,
-                ),
-            )
-            onResult?.invoke(result)
-        }) {
+        val job = coordinator.submit(
+            accountKey,
+            name,
+            onResult = { result ->
+                _events.tryEmit(
+                    MemoMutationEvent(
+                        accountKey = accountKey,
+                        memoName = name,
+                        kind = MemoMutationKind.SaveEdit,
+                        result = result,
+                        draftKey = submittedDraft?.draftKey,
+                    ),
+                )
+                onResult?.invoke(result)
+            },
+            onFailure = { error ->
+                if (error is WritesDisabledException) {
+                    MemoMutationResult.Failure("当前会话已结束，无法保存")
+                } else {
+                    MemoMutationResult.Failure("保存失败，请重试")
+                }
+            },
+        ) {
             try {
                 executeSaveEdit(
                     accountKey = accountKey,
@@ -97,7 +108,6 @@ class MemoMutationService(
                     content = content,
                     visibility = visibility,
                     baseUpdateTimeEpochMs = baseUpdateTimeEpochMs,
-                    forceOverwrite = forceOverwrite,
                     submittedDraft = submittedDraft,
                     client = client,
                 )
@@ -116,6 +126,7 @@ class MemoMutationService(
     fun submitCreate(
         accountKey: String,
         draftKey: String,
+        currentUserResource: String,
         content: String,
         visibility: String,
         attachments: List<AttachmentDto>,
@@ -123,21 +134,33 @@ class MemoMutationService(
         client: MemosApiClient,
         onResult: ((MemoMutationResult) -> Unit)? = null,
     ): Job? {
-        val job = coordinator.submit(accountKey, "new:$draftKey", onResult = { result ->
-            _events.tryEmit(
-                MemoMutationEvent(
-                    accountKey = accountKey,
-                    memoName = (result as? MemoMutationResult.Success)?.memo?.name,
-                    kind = MemoMutationKind.Create,
-                    result = result,
-                    draftKey = draftKey,
-                ),
-            )
-            onResult?.invoke(result)
-        }) {
+        val job = coordinator.submit(
+            accountKey,
+            "new:$draftKey",
+            onResult = { result ->
+                _events.tryEmit(
+                    MemoMutationEvent(
+                        accountKey = accountKey,
+                        memoName = (result as? MemoMutationResult.Success)?.memo?.name,
+                        kind = MemoMutationKind.Create,
+                        result = result,
+                        draftKey = draftKey,
+                    ),
+                )
+                onResult?.invoke(result)
+            },
+            onFailure = { error ->
+                if (error is WritesDisabledException) {
+                    MemoMutationResult.Failure("当前会话已结束，无法保存")
+                } else {
+                    MemoMutationResult.Failure("发布失败，请重试")
+                }
+            },
+        ) {
             try {
                 executeCreate(
                     accountKey = accountKey,
+                    currentUserResource = currentUserResource,
                     content = content,
                     visibility = visibility,
                     attachments = attachments,
@@ -199,6 +222,38 @@ class MemoMutationService(
         executeDelete(accountKey, name, currentUserResource, client)
     }
 
+    /**
+     * Best-effort server cleanup for attachments uploaded by a draft that never made it onto a
+     * memo. Uses the shared coordinator so logout still gates and drains these writes.
+     */
+    fun submitCleanupOrphanAttachments(
+        accountKey: String,
+        memoKey: String,
+        attachments: List<DraftAttachment>,
+        client: MemosApiClient,
+    ): Job? {
+        val targets = attachments
+            .filter { it.uploaded }
+            .mapNotNull { it.attachment?.name?.trim()?.takeIf(String::isNotBlank) }
+        if (targets.isEmpty()) return null
+        return coordinator.submit(
+            accountKey,
+            "cleanup:$memoKey",
+            onResult = { },
+            onFailure = { error -> if (error is CancellationException) throw error },
+        ) {
+            for (target in targets) {
+                try {
+                    client.deleteAttachment(target)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best effort: an orphaned attachment must never block leaving the editor.
+                }
+            }
+        }
+    }
+
     private fun submitSimple(
         accountKey: String,
         name: String,
@@ -206,17 +261,28 @@ class MemoMutationService(
         onResult: ((MemoMutationResult) -> Unit)?,
         block: suspend MemoWriteHandle.() -> MemoMutationResult,
     ): Job? {
-        val job = coordinator.submit(accountKey, name, onResult = { result ->
-            _events.tryEmit(
-                MemoMutationEvent(
-                    accountKey = accountKey,
-                    memoName = name,
-                    kind = kind,
-                    result = result,
-                ),
-            )
-            onResult?.invoke(result)
-        }) {
+        val job = coordinator.submit(
+            accountKey,
+            name,
+            onResult = { result ->
+                _events.tryEmit(
+                    MemoMutationEvent(
+                        accountKey = accountKey,
+                        memoName = name,
+                        kind = kind,
+                        result = result,
+                    ),
+                )
+                onResult?.invoke(result)
+            },
+            onFailure = { error ->
+                if (error is WritesDisabledException) {
+                    MemoMutationResult.Failure("当前会话已结束，无法操作")
+                } else {
+                    MemoMutationResult.Failure("操作失败，请重试")
+                }
+            },
+        ) {
             try {
                 block()
             } catch (_: WritesDisabledException) {
@@ -240,7 +306,6 @@ class MemoMutationService(
         content: String,
         visibility: String,
         baseUpdateTimeEpochMs: Long,
-        forceOverwrite: Boolean = false,
         submittedDraft: EditorDraft? = null,
         client: MemosApiClient,
     ): MemoMutationResult = runSuspended(accountKey, name) {
@@ -251,7 +316,6 @@ class MemoMutationService(
             content = content,
             visibility = visibility,
             baseUpdateTimeEpochMs = baseUpdateTimeEpochMs,
-            forceOverwrite = forceOverwrite,
             submittedDraft = submittedDraft,
             client = client,
         )
@@ -259,6 +323,7 @@ class MemoMutationService(
 
     suspend fun create(
         accountKey: String,
+        currentUserResource: String,
         content: String,
         visibility: String,
         attachments: List<AttachmentDto>,
@@ -269,6 +334,7 @@ class MemoMutationService(
         return runSuspended(accountKey, "new:$draftKey") {
             executeCreate(
                 accountKey = accountKey,
+                currentUserResource = currentUserResource,
                 content = content,
                 visibility = visibility,
                 attachments = attachments,
@@ -285,12 +351,12 @@ class MemoMutationService(
         content: String,
         visibility: String,
         baseUpdateTimeEpochMs: Long,
-        forceOverwrite: Boolean,
         submittedDraft: EditorDraft?,
         client: MemosApiClient,
+        allowEmptyContent: Boolean = false,
     ): MemoMutationResult {
         val trimmed = content.trim()
-        if (trimmed.isEmpty()) return MemoMutationResult.Failure("笔记内容不能为空")
+        if (trimmed.isEmpty() && !allowEmptyContent) return MemoMutationResult.Failure("笔记内容不能为空")
         val before = getMemo() ?: return MemoMutationResult.Failure("笔记不存在")
         if (!isOwnedByUser(before.creator, currentUserResource)) {
             return MemoMutationResult.Failure("没有权限修改这条笔记")
@@ -303,50 +369,66 @@ class MemoMutationService(
                 (latestResult as? MemosResult.Unauthorized)?.statusCode,
             )
         }
-        val latestEntity = latestDto.toEntityPreserving(accountKey, before)
+        val latestEntity = latestDto.toServerEntity(
+            accountKey = accountKey,
+            fallbackCreator = before.creator,
+            fallbackState = before.state,
+        )
         if (!isOwnedByUser(latestEntity.creator, currentUserResource)) {
             finalize(latestEntity)
+            markDraftUnknown(submittedDraft, false)
             return MemoMutationResult.Failure("没有权限修改这条笔记")
         }
         val latestUpdateMs = parseRfc3339ToEpochMs(latestDto.updateTime)
             ?: latestEntity.updateTimeEpochMs
+        val newVisibility = visibility.trim().uppercase(Locale.ROOT)
+            .ifBlank { latestEntity.visibility }
+        val additionalAttachments = submittedDraft?.attachments
+            .orEmpty()
+            .filter { it.uploaded }
+            .mapNotNull { item ->
+                item.attachment?.takeIf { it.name.isNotBlank() }
+            }
+        val latestNames = attachmentNames(latestDto.attachments)
+        val finalAttachments = mergeAttachmentLists(latestDto.attachments, additionalAttachments)
+        val finalNames = attachmentNames(finalAttachments)
+        val finalAttachmentsJson = encodeAttachmentList(finalAttachments)
+        val attachmentsChanged = finalNames != latestNames
+        val contentChanged = trimmed != latestEntity.content
+        val visibilityChanged = !newVisibility.equals(latestEntity.visibility, ignoreCase = true)
+
+        // If a previous PATCH actually applied but its response was lost, retrying must detect that
+        // the server already matches the submitted state instead of reporting a false conflict.
+        if (!contentChanged && !visibilityChanged && !attachmentsChanged) {
+            val matched = latestEntity.copy(attachmentsJson = finalAttachmentsJson)
+            finalize(matched)
+            markDraftUnknown(submittedDraft, false)
+            clearSubmittedDraft(submittedDraft)
+            return MemoMutationResult.Success(matched)
+        }
+
+        val latestNow = latestEntity.copy(attachmentsJson = finalAttachmentsJson)
         val changedElsewhere = if (baseUpdateTimeEpochMs > 0L && latestUpdateMs > 0L) {
             latestUpdateMs != baseUpdateTimeEpochMs
         } else {
             latestEntity.content != before.content ||
-                !latestEntity.visibility.equals(before.visibility, ignoreCase = true)
+                !latestEntity.visibility.equals(before.visibility, ignoreCase = true) ||
+                latestNames != attachmentNames(decodeAttachments(before.attachmentsJson))
         }
-        if (changedElsewhere && !forceOverwrite) {
+        if (changedElsewhere) {
             finalize(latestEntity)
+            markDraftUnknown(submittedDraft, false)
             return MemoMutationResult.Conflict(latestEntity)
         }
-        val newVisibility = visibility.trim().uppercase(Locale.ROOT)
-            .ifBlank { latestEntity.visibility }
-        val contentChanged = trimmed != latestEntity.content
-        val visibilityChanged = newVisibility != latestEntity.visibility.uppercase(Locale.ROOT)
-        val additionalAttachments = submittedDraft?.attachments
-            .orEmpty()
-            .filter { it.uploaded }
-            .mapNotNull { it.attachment }
-        val retainedAttachmentsJson = mergeAttachmentsJson(
-            latestEntity.attachmentsJson,
-            additionalAttachments,
-        )
-        if (!contentChanged && !visibilityChanged) {
-            val merged = latestEntity.copy(attachmentsJson = retainedAttachmentsJson)
-            finalize(merged)
-            clearSubmittedDraft(submittedDraft)
-            return MemoMutationResult.Success(merged)
-        }
-        val optimistic = latestEntity.copy(
+        val optimistic = latestNow.copy(
             content = trimmed,
             visibility = newVisibility,
-            attachmentsJson = retainedAttachmentsJson,
             syncStatus = RoomMemoLocalStore.SYNC_STATUS_PENDING,
         )
         val request = UpdateMemoRequest(
             content = trimmed.takeIf { contentChanged },
             visibility = newVisibility.takeIf { visibilityChanged },
+            attachments = finalAttachments.takeIf { attachmentsChanged },
         )
         val outcome = performOptimisticPatch(
             client = client,
@@ -357,33 +439,46 @@ class MemoMutationService(
             actionLabel = "保存",
             matchesApplied = { dto ->
                 (!contentChanged || dto.content == trimmed) &&
-                    (!visibilityChanged || dto.visibility.equals(newVisibility, ignoreCase = true))
+                    (!visibilityChanged || dto.visibility.equals(newVisibility, ignoreCase = true)) &&
+                    (!attachmentsChanged || attachmentNames(dto.attachments) == finalNames)
             },
             matchesReverted = { dto ->
                 dto.content == latestEntity.content &&
-                    dto.visibility.equals(latestEntity.visibility, ignoreCase = true)
+                    dto.visibility.equals(latestEntity.visibility, ignoreCase = true) &&
+                    attachmentNames(dto.attachments) == latestNames
             },
             toEntity = { dto ->
-                dto.toEntityPreserving(accountKey, latestEntity, retainedAttachmentsJson)
+                dto.toEntityPreserving(accountKey, latestEntity, finalAttachmentsJson)
             },
         )
         return when (outcome) {
             is MemoPatchOutcome.Success -> {
+                markDraftUnknown(submittedDraft, false)
                 clearSubmittedDraft(submittedDraft)
                 MemoMutationResult.Success(outcome.entity)
             }
-            is MemoPatchOutcome.Reverted ->
+            is MemoPatchOutcome.Reverted -> {
+                markDraftUnknown(submittedDraft, false)
                 MemoMutationResult.Failure("保存失败，已恢复原内容")
-            is MemoPatchOutcome.Conflict ->
+            }
+            is MemoPatchOutcome.Conflict -> {
+                markDraftUnknown(submittedDraft, false)
                 MemoMutationResult.Conflict(outcome.entity)
-            is MemoPatchOutcome.Unknown -> MemoMutationResult.Unknown(outcome.message)
-            is MemoPatchOutcome.Failure ->
+            }
+            is MemoPatchOutcome.Unknown -> {
+                markDraftUnknown(submittedDraft, true)
+                MemoMutationResult.Unknown(outcome.message)
+            }
+            is MemoPatchOutcome.Failure -> {
+                markDraftUnknown(submittedDraft, false)
                 MemoMutationResult.Failure(outcome.message, outcome.statusCode)
+            }
         }
     }
 
     private suspend fun MemoWriteHandle.executeCreate(
         accountKey: String,
+        currentUserResource: String,
         content: String,
         visibility: String,
         attachments: List<AttachmentDto>,
@@ -395,26 +490,193 @@ class MemoMutationService(
         if (trimmed.isEmpty() && uploaded.isEmpty()) {
             return MemoMutationResult.Failure("笔记内容不能为空")
         }
+        val memoId = submittedDraft?.newMemoId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: UUID.randomUUID().toString()
+        val memoName = "memos/$memoId"
+        if (submittedDraft?.outcomeUnknown == true) {
+            when (val precheck = confirmCreatedMemo(memoName, client)) {
+                is CreateConfirm.Found -> {
+                    markDraftUnknown(submittedDraft, false)
+                    return applyExistingCreatedMemo(
+                        accountKey,
+                        currentUserResource,
+                        precheck.dto,
+                        content,
+                        visibility,
+                        submittedDraft,
+                        client,
+                    )
+                }
+                CreateConfirm.NotFound -> markDraftUnknown(submittedDraft, false)
+                CreateConfirm.Unknown -> {
+                    markDraftUnknown(submittedDraft, true)
+                    return MemoMutationResult.Unknown("结果未知，请先刷新确认，避免重复新建")
+                }
+            }
+        }
         val request = CreateMemoRequest(
             content = trimmed,
             visibility = visibility.trim().uppercase(Locale.ROOT)
                 .ifBlank { MemosVisibility.PRIVATE },
             attachments = uploaded.takeIf { it.isNotEmpty() },
         )
-        return when (val result = client.createMemo(request)) {
+        return when (val result = client.createMemo(request, memoId = memoId)) {
             is MemosResult.Success -> {
                 val entity = result.value.toMemoEntity(accountKey, MemosState.NORMAL)
                 insertServerEntity(entity)
+                markDraftUnknown(submittedDraft, false)
                 clearSubmittedDraft(submittedDraft)
                 MemoMutationResult.Success(entity, created = true)
             }
-            is MemosResult.Timeout, is MemosResult.NetworkUnavailable -> {
-                // Never retry POST automatically: keep the draft and ask the user to confirm.
+            is MemosResult.Timeout, is MemosResult.NetworkUnavailable -> confirmAfterCreate(
+                accountKey = accountKey,
+                currentUserResource = currentUserResource,
+                memoName = memoName,
+                originalResult = result,
+                content = content,
+                visibility = visibility,
+                submittedDraft = submittedDraft,
+                client = client,
+                fromConflict = false,
+            )
+            is MemosResult.ServerError -> when {
+                result.statusCode == 409 -> confirmAfterCreate(
+                    accountKey = accountKey,
+                    currentUserResource = currentUserResource,
+                    memoName = memoName,
+                    originalResult = result,
+                    content = content,
+                    visibility = visibility,
+                    submittedDraft = submittedDraft,
+                    client = client,
+                    fromConflict = true,
+                )
+                result.statusCode in 500..599 -> confirmAfterCreate(
+                    accountKey = accountKey,
+                    currentUserResource = currentUserResource,
+                    memoName = memoName,
+                    originalResult = result,
+                    content = content,
+                    visibility = visibility,
+                    submittedDraft = submittedDraft,
+                    client = client,
+                    fromConflict = false,
+                )
+                else -> {
+                    markDraftUnknown(submittedDraft, false)
+                    MemoMutationResult.Failure(
+                        writeFailureMessage(result, "发布", restoredSuffix = false),
+                        result.statusCode,
+                    )
+                }
+            }
+            else -> {
+                markDraftUnknown(submittedDraft, false)
+                MemoMutationResult.Failure(
+                    writeFailureMessage(result, "发布", restoredSuffix = false),
+                    (result as? MemosResult.Unauthorized)?.statusCode,
+                )
+            }
+        }
+    }
+
+    private sealed interface CreateConfirm {
+        data class Found(val dto: MemoDto) : CreateConfirm
+        data object NotFound : CreateConfirm
+        data object Unknown : CreateConfirm
+    }
+
+    private suspend fun MemoWriteHandle.confirmCreatedMemo(
+        memoName: String,
+        client: MemosApiClient,
+    ): CreateConfirm {
+        val confirm = try {
+            client.getMemo(memoName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        return when {
+            confirm is MemosResult.Success -> CreateConfirm.Found(confirm.value)
+            confirm is MemosResult.ServerError && confirm.statusCode == 404 -> CreateConfirm.NotFound
+            confirm is MemosResult.Unauthorized && confirm.statusCode == 404 -> CreateConfirm.NotFound
+            else -> CreateConfirm.Unknown
+        }
+    }
+
+    private suspend fun MemoWriteHandle.confirmAfterCreate(
+        accountKey: String,
+        currentUserResource: String,
+        memoName: String,
+        originalResult: MemosResult<*>,
+        content: String,
+        visibility: String,
+        submittedDraft: EditorDraft?,
+        client: MemosApiClient,
+        fromConflict: Boolean,
+    ): MemoMutationResult {
+        return when (val confirm = confirmCreatedMemo(memoName, client)) {
+            is CreateConfirm.Found -> {
+                markDraftUnknown(submittedDraft, false)
+                applyExistingCreatedMemo(
+                    accountKey,
+                    currentUserResource,
+                    confirm.dto,
+                    content,
+                    visibility,
+                    submittedDraft,
+                    client,
+                )
+            }
+            CreateConfirm.NotFound -> {
+                if (fromConflict) {
+                    markDraftUnknown(submittedDraft, true)
+                    MemoMutationResult.Unknown("结果未知，请先刷新确认，避免重复新建")
+                } else {
+                    markDraftUnknown(submittedDraft, false)
+                    MemoMutationResult.Failure(
+                        writeFailureMessage(originalResult, "发布", restoredSuffix = false),
+                        (originalResult as? MemosResult.ServerError)?.statusCode,
+                    )
+                }
+            }
+            CreateConfirm.Unknown -> {
+                markDraftUnknown(submittedDraft, true)
                 MemoMutationResult.Unknown("结果未知，请先刷新确认，避免重复新建")
             }
-            else -> MemoMutationResult.Failure(
-                writeFailureMessage(result, "发布", restoredSuffix = false),
-                (result as? MemosResult.Unauthorized)?.statusCode,
+        }
+    }
+
+    /**
+     * The create POST actually reached the server (confirmed by GET or 409). Insert that server
+     * state and run the normal update flow so edits made while the result was unknown are kept.
+     */
+    private suspend fun MemoWriteHandle.applyExistingCreatedMemo(
+        accountKey: String,
+        currentUserResource: String,
+        dto: MemoDto,
+        content: String,
+        visibility: String,
+        submittedDraft: EditorDraft?,
+        client: MemosApiClient,
+    ): MemoMutationResult {
+        val entity = dto.toMemoEntity(accountKey, MemosState.NORMAL)
+        if (!isOwnedByUser(entity.creator, currentUserResource)) {
+            return MemoMutationResult.Failure("没有权限修改这条笔记")
+        }
+        insertServerEntity(entity)
+        return runWithMemo(entity.name) {
+            executeSaveEdit(
+                accountKey = accountKey,
+                name = entity.name,
+                currentUserResource = currentUserResource,
+                content = content,
+                visibility = visibility,
+                baseUpdateTimeEpochMs = entity.updateTimeEpochMs,
+                submittedDraft = submittedDraft,
+                client = client,
+                allowEmptyContent = true,
             )
         }
     }
@@ -615,6 +877,16 @@ class MemoMutationService(
         }
     } catch (_: WritesDisabledException) {
         MemoMutationResult.Failure("当前会话已结束，无法操作")
+    }
+
+    private suspend fun markDraftUnknown(draft: EditorDraft?, unknown: Boolean) {
+        if (draft == null) return
+        val repo = drafts ?: return
+        try {
+            repo.markOutcomeUnknown(draft.accountKey, draft.draftKey, unknown)
+        } catch (_: Exception) {
+            // Draft flag is best effort; the in-memory outcome is still returned to the caller.
+        }
     }
 
     private suspend fun clearSubmittedDraft(draft: EditorDraft?) {

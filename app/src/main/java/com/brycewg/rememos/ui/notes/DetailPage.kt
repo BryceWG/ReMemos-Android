@@ -34,10 +34,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.brycewg.rememos.R
+import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.remote.memos.MemosState
 import com.brycewg.rememos.data.remote.memos.MemosVisibility
+import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.domain.model.formatMemoDate
@@ -70,9 +72,12 @@ fun DetailPage(
     localStore: MemoLocalStore,
     taskToggleService: MemoTaskToggleService,
     mutationService: MemoMutationService,
+    drafts: EditorDraftRepository,
+    fileStore: DraftAttachmentFiles,
     clientProvider: () -> MemosApiClient?,
     onBack: () -> Unit,
     onEdit: () -> Unit,
+    onDeleted: (String) -> Unit,
 ) {
     val viewModel: DetailViewModel = viewModel(
         key = "detail-$accountKey-$name",
@@ -84,6 +89,8 @@ fun DetailPage(
             localStore = localStore,
             taskToggleService = taskToggleService,
             mutationService = mutationService,
+            drafts = drafts,
+            fileStore = fileStore,
             clientProvider = clientProvider,
         ),
     )
@@ -108,6 +115,11 @@ fun DetailPage(
     LaunchedEffect(viewModel) {
         viewModel.userMessages.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.deletedEvents.collect { message ->
+            onDeleted(message)
         }
     }
 

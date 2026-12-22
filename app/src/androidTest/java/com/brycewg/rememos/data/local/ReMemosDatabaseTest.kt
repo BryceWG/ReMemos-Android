@@ -386,6 +386,8 @@ class ReMemosDatabaseTest {
         assertEquals("draft A edited", updated.content)
         assertEquals(1, updated.attachments.size)
         assertEquals("attachments/1", updated.attachments.single().attachment?.name)
+        assertNotNull(updated.newMemoId)
+        val originalId = updated.newMemoId
 
         // Re-open the draft through a fresh repository instance to simulate process restart.
         val reread = EditorDraftRepository(database.draftDao()).getDraft(accountKey, NEW_DRAFT_KEY)
@@ -393,6 +395,7 @@ class ReMemosDatabaseTest {
         assertEquals("draft A edited", reread?.content)
         assertEquals("PROTECTED", reread?.visibility)
         assertEquals(1, reread?.attachments?.size)
+        assertEquals(originalId, reread?.newMemoId)
 
         store.clearAllData()
         assertNull(repo.getDraft(accountKey, NEW_DRAFT_KEY))

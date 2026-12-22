@@ -7,6 +7,7 @@ import com.brycewg.rememos.data.remote.memos.AttachmentDto
 import com.brycewg.rememos.data.remote.memos.MemoDto
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.remote.memos.MemosResult
+import com.brycewg.rememos.data.remote.memos.MemosState
 import com.brycewg.rememos.data.remote.memos.UpdateMemoRequest
 import com.brycewg.rememos.data.remote.memos.memosJson
 import kotlinx.coroutines.CancellationException
@@ -82,6 +83,23 @@ fun mergeAttachmentsJson(existingJson: String, incoming: List<AttachmentDto>): S
     val serializer = ListSerializer(AttachmentDto.serializer())
     val merged = mergeAttachmentLists(decodeAttachments(existingJson), incoming)
     return memosJson.encodeToString(serializer, merged)
+}
+
+fun encodeAttachmentList(attachments: List<AttachmentDto>): String {
+    val serializer = ListSerializer(AttachmentDto.serializer())
+    return memosJson.encodeToString(serializer, attachments)
+}
+
+fun attachmentNames(attachments: List<AttachmentDto>): List<String> =
+    attachments.mapNotNull { it.name.trim().takeIf(String::isNotBlank) }
+
+fun MemoDto.toServerEntity(
+    accountKey: String,
+    fallbackCreator: String = "",
+    fallbackState: String = MemosState.NORMAL,
+): MemoEntity {
+    val mapped = toMemoEntity(accountKey, fallbackState)
+    return mapped.copy(creator = mapped.creator.ifBlank { fallbackCreator })
 }
 
 /**

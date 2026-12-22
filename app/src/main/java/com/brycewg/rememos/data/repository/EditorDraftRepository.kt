@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import java.util.UUID
 
 const val NEW_DRAFT_KEY = "__new__"
 
@@ -47,6 +48,8 @@ data class EditorDraft(
     val attachments: List<DraftAttachment> = emptyList(),
     val baseUpdateTimeEpochMs: Long = 0L,
     val updatedAtMs: Long = 0L,
+    val newMemoId: String? = null,
+    val outcomeUnknown: Boolean = false,
 )
 
 /** Account-scoped local draft persistence. Drafts are cleared only on save success or logout. */
@@ -68,7 +71,19 @@ class EditorDraftRepository(
         dao.getAllForAccount(accountKey).map { it.toModel() }
 
     suspend fun saveDraft(draft: EditorDraft) = mutex.withLock {
-        upsertLocked(draft)
+        upsertLocked(ensureNewMemoId(draft))
+    }
+
+    /** Records that a save/create attempt ended with an unknown server outcome. */
+    suspend fun markOutcomeUnknown(
+        accountKey: String,
+        draftKey: String,
+        unknown: Boolean,
+    ): EditorDraft? = mutex.withLock {
+        val current = dao.get(accountKey, draftKey)?.toModel() ?: return@withLock null
+        val updated = current.copy(outcomeUnknown = unknown)
+        upsertLocked(updated)
+        updated
     }
 
     /** Atomically updates content/visibility while preserving attachments written by uploads. */
@@ -91,16 +106,18 @@ class EditorDraftRepository(
             visibility = visibility,
             baseUpdateTimeEpochMs = baseUpdateTimeEpochMs,
         )
-        val updated = base.copy(
-            targetMemoName = targetMemoName ?: base.targetMemoName,
-            content = content,
-            visibility = visibility,
-            baseUpdateTimeEpochMs = if (base.baseUpdateTimeEpochMs > 0L) {
-                base.baseUpdateTimeEpochMs
-            } else {
-                baseUpdateTimeEpochMs
-            },
-            updatedAtMs = updatedAtMs,
+        val updated = ensureNewMemoId(
+            base.copy(
+                targetMemoName = targetMemoName ?: base.targetMemoName,
+                content = content,
+                visibility = visibility,
+                baseUpdateTimeEpochMs = if (baseUpdateTimeEpochMs > 0L) {
+                    baseUpdateTimeEpochMs
+                } else {
+                    base.baseUpdateTimeEpochMs
+                },
+                updatedAtMs = updatedAtMs,
+            ),
         )
         upsertLocked(updated)
         updated
@@ -122,10 +139,12 @@ class EditorDraftRepository(
             content = "",
             visibility = MemosVisibility.PRIVATE,
         )
-        val updated = base.copy(
-            targetMemoName = targetMemoName ?: base.targetMemoName,
-            attachments = base.attachments.filterNot { it.id == attachment.id } + attachment,
-            updatedAtMs = updatedAtMs,
+        val updated = ensureNewMemoId(
+            base.copy(
+                targetMemoName = targetMemoName ?: base.targetMemoName,
+                attachments = base.attachments.filterNot { it.id == attachment.id } + attachment,
+                updatedAtMs = updatedAtMs,
+            ),
         )
         upsertLocked(updated)
         updated
@@ -183,17 +202,27 @@ class EditorDraftRepository(
     fun encodeAttachments(attachments: List<DraftAttachment>): String =
         memosJson.encodeToString(attachmentsSerializer, attachments)
 
+    private fun ensureNewMemoId(draft: EditorDraft): EditorDraft {
+        if (draft.targetMemoName == null && draft.newMemoId.isNullOrBlank()) {
+            return draft.copy(newMemoId = UUID.randomUUID().toString())
+        }
+        return draft
+    }
+
     private suspend fun upsertLocked(draft: EditorDraft) {
+        val ensured = ensureNewMemoId(draft)
         dao.upsert(
             DraftEntity(
-                accountKey = draft.accountKey,
-                draftKey = draft.draftKey,
-                targetMemoName = draft.targetMemoName,
-                content = draft.content,
-                visibility = draft.visibility,
-                attachmentsJson = encodeAttachments(draft.attachments),
-                baseUpdateTimeEpochMs = draft.baseUpdateTimeEpochMs,
-                updatedAtMs = draft.updatedAtMs,
+                accountKey = ensured.accountKey,
+                draftKey = ensured.draftKey,
+                targetMemoName = ensured.targetMemoName,
+                content = ensured.content,
+                visibility = ensured.visibility,
+                attachmentsJson = encodeAttachments(ensured.attachments),
+                baseUpdateTimeEpochMs = ensured.baseUpdateTimeEpochMs,
+                updatedAtMs = ensured.updatedAtMs,
+                newMemoId = ensured.newMemoId,
+                outcomeUnknown = ensured.outcomeUnknown,
             ),
         )
     }
@@ -213,6 +242,8 @@ class EditorDraftRepository(
             attachments = attachments,
             baseUpdateTimeEpochMs = baseUpdateTimeEpochMs,
             updatedAtMs = updatedAtMs,
+            newMemoId = newMemoId,
+            outcomeUnknown = outcomeUnknown,
         )
     }
 }

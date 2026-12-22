@@ -113,6 +113,8 @@ val MIGRATION_2_3: Migration = Migration(2, 3) { connection ->
             `attachmentsJson` TEXT NOT NULL,
             `baseUpdateTimeEpochMs` INTEGER NOT NULL,
             `updatedAtMs` INTEGER NOT NULL,
+            `newMemoId` TEXT,
+            `outcomeUnknown` INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(`accountKey`, `draftKey`)
         )
         """.trimIndent(),

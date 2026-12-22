@@ -298,6 +298,56 @@ class MemosApiClientTest {
     }
 
     @Test
+    fun updateMemoSendsAttachmentsReplacementAndCreateUsesMemoIdAndDeleteAttachmentEndpoint() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { request ->
+            when {
+                request.method == HttpMethod.Patch && request.url.encodedPath == "/api/memos/abc" -> {
+                    assertEquals("attachments", request.url.parameters["updateMask"])
+                    val body = Json.parseToJsonElement(request.bodyText()).jsonObject
+                    assertEquals(setOf("attachments"), body.keys)
+                    assertTrue(request.bodyText().contains("attachments/new"))
+                    json("""{"name":"memos/abc","content":"x","visibility":"PRIVATE"}""")
+                }
+                request.method == HttpMethod.Post && request.url.encodedPath == "/api/memos" -> {
+                    assertEquals("11111111-1111-1111-1111-111111111111", request.url.parameters["memoId"])
+                    json("""{"name":"memos/11111111-1111-1111-1111-111111111111","content":"x","visibility":"PRIVATE"}""")
+                }
+                request.method == HttpMethod.Delete && request.url.encodedPath == "/api/attachments/upload-1" -> respond(
+                    content = "",
+                    status = HttpStatusCode.OK,
+                )
+                else -> error("unexpected request: ${request.method} ${request.url}")
+            }
+        }
+        val att = AttachmentDto(name = "attachments/new", filename = "new.png", type = "image/png", size = "5")
+        val patched = client.updateMemo("memos/abc", UpdateMemoRequest(attachments = listOf(att)))
+        assertTrue(patched is MemosResult.Success)
+
+        val created = client.createMemo(
+            CreateMemoRequest(content = "x", visibility = "PRIVATE"),
+            memoId = "11111111-1111-1111-1111-111111111111",
+        )
+        assertTrue(created is MemosResult.Success)
+        assertEquals(2, requests.size)
+
+        val deleted = client.deleteAttachment("attachments/upload-1")
+        assertTrue(deleted is MemosResult.Success)
+        assertEquals(3, requests.size)
+        val invalid = client.deleteAttachment("")
+        assertTrue(invalid is MemosResult.InvalidRequest)
+        assertEquals(3, requests.size)
+    }
+
+    @Test
+    fun uploadTimeoutBudgetAllowsLargeStreamingUploadsAndSlowServerProcessing() {
+        assertTrue(MemosApiClient.UPLOAD_REQUEST_TIMEOUT_MS >= 10L * 60L * 1000L)
+        assertTrue(MemosApiClient.UPLOAD_SOCKET_TIMEOUT_MS >= 60_000L)
+        assertEquals(20_000L, MemosApiClient.DEFAULT_CONNECT_TIMEOUT_MS)
+        assertEquals(20_000L, MemosApiClient.DEFAULT_SOCKET_TIMEOUT_MS)
+    }
+
+    @Test
     fun updateMemoWithoutFieldsFailsWithoutNetworkCall() = runBlocking {
         val requests = mutableListOf<HttpRequestData>()
         val client = clientWith(requests = requests) { json("{}") }

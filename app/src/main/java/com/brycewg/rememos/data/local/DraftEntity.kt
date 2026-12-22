@@ -15,4 +15,6 @@ data class DraftEntity(
     val attachmentsJson: String,
     val baseUpdateTimeEpochMs: Long,
     val updatedAtMs: Long,
+    val newMemoId: String? = null,
+    val outcomeUnknown: Boolean = false,
 )

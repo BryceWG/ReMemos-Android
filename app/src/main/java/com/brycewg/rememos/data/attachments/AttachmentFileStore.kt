@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -46,26 +48,35 @@ fun guessMimeType(filename: String, fallback: String = "application/octet-stream
     }
 }
 
+interface DraftAttachmentFiles {
+    suspend fun importUri(uri: Uri): Result<DraftLocalFile>
+    fun delete(path: String?)
+    fun clear()
+}
+
 /** Copies system-picker content into app-private storage using streaming I/O only. */
 class AttachmentFileStore(
     private val context: Context,
-) {
+) : DraftAttachmentFiles {
     private val dir: File
         get() = File(context.filesDir, "draft_attachments").apply { mkdirs() }
 
-    suspend fun importUri(uri: Uri): Result<DraftLocalFile> = withContext(Dispatchers.IO) {
+    override suspend fun importUri(uri: Uri): Result<DraftLocalFile> = withContext(Dispatchers.IO) {
+        var target: File? = null
         try {
             val filename = queryDisplayName(uri)
             val mime = context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() }
                 ?: guessMimeType(filename)
-            val target = File(dir, "${UUID.randomUUID()}_${sanitizeAttachmentFilename(filename)}")
+            val out = File(dir, "${UUID.randomUUID()}_${sanitizeAttachmentFilename(filename)}")
+            target = out
             var total = 0L
             val input = context.contentResolver.openInputStream(uri)
                 ?: return@withContext Result.failure(IOException("无法读取所选文件"))
             input.use { source ->
-                FileOutputStream(target).use { output ->
+                FileOutputStream(out).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = source.read(buffer)
                         if (read < 0) break
                         total += read
@@ -81,17 +92,28 @@ class AttachmentFileStore(
                     filename = filename,
                     mimeType = mime,
                     sizeBytes = total,
-                    path = target.absolutePath,
+                    path = out.absolutePath,
                 ),
             )
         } catch (e: CancellationException) {
+            deleteFile(target)
             throw e
         } catch (e: Exception) {
+            deleteFile(target)
             Result.failure(e)
         }
     }
 
-    fun delete(path: String?) {
+    private fun deleteFile(file: File?) {
+        if (file == null) return
+        try {
+            file.delete()
+        } catch (_: Exception) {
+            // Best effort cleanup of a partially written import.
+        }
+    }
+
+    override fun delete(path: String?) {
         if (path.isNullOrBlank()) return
         try {
             val file = File(path)
@@ -102,7 +124,7 @@ class AttachmentFileStore(
         }
     }
 
-    fun clear() {
+    override fun clear() {
         try {
             File(context.filesDir, "draft_attachments").deleteRecursively()
         } catch (_: Exception) {

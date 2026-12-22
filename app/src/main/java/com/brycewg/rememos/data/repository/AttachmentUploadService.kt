@@ -1,6 +1,6 @@
 package com.brycewg.rememos.data.repository
 
-import com.brycewg.rememos.data.attachments.AttachmentFileStore
+import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.remote.memos.MemosResult
 import kotlinx.coroutines.CancellationException
@@ -32,7 +32,7 @@ data class AttachmentUploadEvent(
 class AttachmentUploadService(
     private val coordinator: MemoWriteCoordinator,
     private val drafts: EditorDraftRepository,
-    private val fileStore: AttachmentFileStore,
+    private val fileStore: DraftAttachmentFiles,
 ) {
     private val _progress = MutableSharedFlow<AttachmentUploadProgress>(extraBufferCapacity = 64)
     val progress: SharedFlow<AttachmentUploadProgress> = _progress.asSharedFlow()
@@ -59,7 +59,6 @@ class AttachmentUploadService(
         accountKey: String,
         draftKey: String,
         attachment: DraftAttachment,
-        memoName: String?,
         client: MemosApiClient,
         onEvent: ((AttachmentUploadEvent) -> Unit)? = null,
     ): Job? {
@@ -70,16 +69,36 @@ class AttachmentUploadService(
             if (k in activeKeys) return null
             activeKeys += k
             val uploadKey = "upload:$draftKey:${attachment.id}"
-            val job = coordinator.submit(accountKey, uploadKey, onResult = { event ->
-                synchronized(stateLock) {
-                    activeKeys -= k
-                    jobs.remove(k)
-                }
-                _events.tryEmit(event)
-                onEvent?.invoke(event)
-            }) {
+            val job = coordinator.submit(
+                accountKey,
+                uploadKey,
+                onResult = { event ->
+                    synchronized(stateLock) {
+                        activeKeys -= k
+                        jobs.remove(k)
+                    }
+                    _events.tryEmit(event)
+                    onEvent?.invoke(event)
+                },
+                onFailure = { error ->
+                    val msg = if (error is WritesDisabledException) {
+                        "当前会话已结束，无法上传附件"
+                    } else {
+                        "上传失败，请重试"
+                    }
+                    val updated = runCatching {
+                        drafts.updateAttachment(
+                            accountKey,
+                            draftKey,
+                            attachment.id,
+                            updatedAtMs = coordinator.now(),
+                        ) { it.copy(status = DraftAttachmentStatus.FAILED, error = msg) }
+                    }.getOrNull()
+                    AttachmentUploadEvent(accountKey, draftKey, attachment.id, false, updated, msg)
+                },
+            ) {
                 try {
-                    runUpload(accountKey, draftKey, attachment, memoName, path, client)
+                    runUpload(accountKey, draftKey, attachment, path, client)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -126,7 +145,6 @@ class AttachmentUploadService(
         accountKey: String,
         draftKey: String,
         attachment: DraftAttachment,
-        memoName: String?,
         path: String,
         client: MemosApiClient,
     ): AttachmentUploadEvent {
@@ -159,7 +177,7 @@ class AttachmentUploadService(
                 type = attachment.mimeType,
                 file = file,
                 sizeBytes = attachment.sizeBytes,
-                memo = memoName,
+                memo = null,
                 onProgress = { sent, total ->
                     val bucket = if (total <= 0L) 100 else ((sent * 100) / total).toInt() / 5
                     if (bucket != lastBucket) {

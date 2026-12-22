@@ -37,6 +37,11 @@ class MemoWriteCoordinator(
         synchronized(lock) { writesEnabled = true }
     }
 
+    /** Blocks new submissions. In-flight writes finish or observe [WritesDisabledException]. */
+    fun disableWrites() {
+        synchronized(lock) { writesEnabled = false }
+    }
+
     /** Blocks new submissions, cancels in-flight writes, and waits for their rollback cleanup. */
     suspend fun disableWritesAndCancelAndJoin() {
         val snapshot = synchronized(lock) {
@@ -58,12 +63,22 @@ class MemoWriteCoordinator(
         accountKey: String,
         memoName: String,
         onResult: (T) -> Unit,
+        onFailure: suspend (Throwable) -> T,
         block: suspend MemoWriteHandle.() -> T,
     ): Job? {
         val job = synchronized(lock) {
             if (!writesEnabled) return null
             val launched = scope.launch {
-                val result = runExclusive(accountKey, memoName, block)
+                val result = try {
+                    runExclusive(accountKey, memoName, block)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    // runExclusive can reject after launch (logout gate / nested failure). Always
+                    // convert that into a caller-visible failure result instead of crashing the
+                    // application-scope coroutine.
+                    onFailure(t)
+                }
                 onResult(result)
             }
             activeJobs += launched
@@ -114,6 +129,12 @@ class MemoWriteHandle internal constructor(
     }
 
     fun now(): Long = coordinator.now()
+
+    /** Runs another memo-scoped write under the coordinator (used when a create resolves to an update). */
+    suspend fun <T> runWithMemo(
+        memoName: String,
+        block: suspend MemoWriteHandle.() -> T,
+    ): T = coordinator.runExclusive(accountKey, memoName, block)
 
     suspend fun getMemo(): MemoEntity? = localStore.getMemo(accountKey, memoName)
 

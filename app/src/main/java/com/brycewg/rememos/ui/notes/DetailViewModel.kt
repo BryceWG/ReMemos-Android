@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.repository.MemoMutationResult
+import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.data.repository.messageOrNull
@@ -41,6 +43,8 @@ class DetailViewModel(
     localStore: MemoLocalStore,
     private val taskToggleService: MemoTaskToggleService,
     private val mutationService: MemoMutationService,
+    private val drafts: EditorDraftRepository,
+    private val fileStore: DraftAttachmentFiles,
     private val clientProvider: () -> MemosApiClient?,
 ) : ViewModel() {
     val state: StateFlow<DetailUiState> = localStore
@@ -61,6 +65,9 @@ class DetailViewModel(
 
     private val _userMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val userMessages: SharedFlow<String> = _userMessages.asSharedFlow()
+
+    private val _deletedEvents = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val deletedEvents: SharedFlow<String> = _deletedEvents.asSharedFlow()
 
     private val _isMutating = MutableStateFlow(false)
     val isMutating: StateFlow<Boolean> = _isMutating.asStateFlow()
@@ -121,6 +128,10 @@ class DetailViewModel(
 
     fun deleteMemo() = runMutation(
         successMessage = "已删除笔记",
+        onSuccess = {
+            cleanupDeletedDraft()
+            _deletedEvents.tryEmit("已删除笔记")
+        },
     ) { client, onResult ->
         mutationService.submitDelete(
             accountKey = accountKey,
@@ -131,8 +142,29 @@ class DetailViewModel(
         )
     }
 
+    private suspend fun cleanupDeletedDraft() {
+        val draft = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching { drafts.getDraft(accountKey, name) }.getOrNull()
+        }
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            draft?.attachments?.forEach { fileStore.delete(it.localPath) }
+            runCatching { drafts.deleteDraft(accountKey, name) }
+        }
+        if (draft != null && !draft.outcomeUnknown) {
+            clientProvider()?.let { client ->
+                mutationService.submitCleanupOrphanAttachments(
+                    accountKey = accountKey,
+                    memoKey = name,
+                    attachments = draft.attachments,
+                    client = client,
+                )
+            }
+        }
+    }
+
     private fun runMutation(
         successMessage: String,
+        onSuccess: (suspend () -> Unit)? = null,
         submit: (MemosApiClient, (MemoMutationResult) -> Unit) -> Job?,
     ) {
         if (_isMutating.value) return
@@ -147,6 +179,10 @@ class DetailViewModel(
             completed = true
             viewModelScope.launch {
                 _isMutating.value = false
+                if (result is MemoMutationResult.Success && onSuccess != null) {
+                    onSuccess()
+                    return@launch
+                }
                 val message: String = when (result) {
                     is MemoMutationResult.Success -> successMessage
                     is MemoMutationResult.Conflict -> result.messageOrNull().orEmpty()
@@ -171,6 +207,8 @@ class DetailViewModel(
             localStore: MemoLocalStore,
             taskToggleService: MemoTaskToggleService,
             mutationService: MemoMutationService,
+            drafts: EditorDraftRepository,
+            fileStore: DraftAttachmentFiles,
             clientProvider: () -> MemosApiClient?,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -182,6 +220,8 @@ class DetailViewModel(
                     localStore = localStore,
                     taskToggleService = taskToggleService,
                     mutationService = mutationService,
+                    drafts = drafts,
+                    fileStore = fileStore,
                     clientProvider = clientProvider,
                 )
             }

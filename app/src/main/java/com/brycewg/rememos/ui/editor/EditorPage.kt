@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -74,6 +75,7 @@ import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
 import com.brycewg.rememos.ui.notes.formatFileSize
 import com.brycewg.rememos.ui.notes.visibilityLabel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -123,21 +125,23 @@ fun EditorPage(
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val textState = rememberTextFieldState()
+    val textState = remember(viewModel) { TextFieldState() }
     val snackbarHostState = remember { SnackbarHostState() }
-    var previewMode by rememberSaveable { mutableStateOf(false) }
-    var showVisibilityDialog by rememberSaveable { mutableStateOf(false) }
+    var previewMode by rememberSaveable(viewModel) { mutableStateOf(false) }
+    var showVisibilityDialog by rememberSaveable(viewModel) { mutableStateOf(false) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val clipboard = remember(context) {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     }
+    val conflictCopiedMessage = stringResource(R.string.editor_conflict_copied)
     val lifecycleOwner = LocalLifecycleOwner.current
-    var initialTextSynced by rememberSaveable { mutableStateOf(false) }
+    var initialTextSynced by remember(viewModel) { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) viewModel.addAttachment(uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(),
+    ) { uris ->
+        uris.forEach { uri -> viewModel.addAttachment(uri) }
     }
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -171,7 +175,9 @@ fun EditorPage(
     }
     LaunchedEffect(textState) {
         snapshotFlow { textState.text.toString() }.collectLatest { value ->
-            viewModel.onContentChanged(value)
+            if (initialTextSynced) {
+                viewModel.onContentChanged(value)
+            }
         }
     }
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -246,7 +252,7 @@ fun EditorPage(
                             if (state.isSaving) R.string.editor_saving else R.string.editor_save,
                         ),
                         onClick = { viewModel.save() },
-                        enabled = inputEnabled,
+                        enabled = inputEnabled && state.importingAttachments == 0,
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                     )
                 },
@@ -274,6 +280,14 @@ fun EditorPage(
                     .padding(innerPadding)
                     .imePadding(),
             ) {
+                if (state.draftRestored) {
+                    Text(
+                        text = stringResource(R.string.editor_draft_restored),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -505,7 +519,9 @@ fun EditorPage(
                 text = stringResource(R.string.editor_conflict_copy),
                 onClick = {
                     clipboard.setPrimaryClip(ClipData.newPlainText("memo", state.content))
-                    viewModel.discardAfterConflict()
+                    scope.launch {
+                        snackbarHostState.showSnackbar(conflictCopiedMessage)
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -519,20 +535,25 @@ fun EditorPage(
         onDismissRequest = viewModel::dismissDiscardDialog,
         renderInRootScaffold = false,
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             TextButton(
-                text = stringResource(R.string.editor_discard_cancel),
-                onClick = viewModel::dismissDiscardDialog,
-                modifier = Modifier.weight(1f),
+                text = stringResource(R.string.editor_discard_keep),
+                onClick = viewModel::keepDraftAndExit,
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                modifier = Modifier.fillMaxWidth(),
             )
             TextButton(
                 text = stringResource(R.string.editor_discard_confirm),
                 onClick = viewModel::confirmDiscardAndExit,
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(
+                text = stringResource(R.string.editor_discard_cancel),
+                onClick = viewModel::dismissDiscardDialog,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -677,13 +698,11 @@ private fun EditorAttachmentsPanel(
                             onClick = { onRetry(attachment.id) },
                         )
                     }
-                    if (isNew || !attachment.uploaded) {
-                        CompactTextButton(
-                            label = stringResource(R.string.editor_attachment_remove),
-                            enabled = inputEnabled,
-                            onClick = { onRemove(attachment.id) },
-                        )
-                    }
+                    CompactTextButton(
+                        label = stringResource(R.string.editor_attachment_remove),
+                        enabled = inputEnabled,
+                        onClick = { onRemove(attachment.id) },
+                    )
                 }
                 if (
                     attachment.status == DraftAttachmentStatus.UPLOADING ||

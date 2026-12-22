@@ -208,5 +208,20 @@ class ReMemosMigrationTest {
         assertEquals("unfinished draft", repo.getDraft(accountKey, "memos/legacy")?.content)
         assertEquals(1, repo.count(accountKey))
         assertTrue(database.pendingOpDao().getAll().isEmpty())
+
+        repo.saveDraft(
+            com.brycewg.rememos.data.repository.EditorDraft(
+                accountKey = accountKey,
+                draftKey = com.brycewg.rememos.data.repository.NEW_DRAFT_KEY,
+                targetMemoName = null,
+                content = "new draft",
+                visibility = "PRIVATE",
+                outcomeUnknown = true,
+                updatedAtMs = 3L,
+            ),
+        )
+        val newDraft = repo.getDraft(accountKey, com.brycewg.rememos.data.repository.NEW_DRAFT_KEY)
+        assertNotNull(newDraft?.newMemoId)
+        assertEquals(true, newDraft?.outcomeUnknown)
     }
 }

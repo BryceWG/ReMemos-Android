@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "66a0e1747c583aa5267d09f99587586d",
+    "identityHash": "9cf788c0b0b306e7cfabbbb172f53384",
     "entities": [
       {
         "tableName": "memos",
@@ -212,7 +212,7 @@
       },
       {
         "tableName": "drafts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `draftKey` TEXT NOT NULL, `targetMemoName` TEXT, `content` TEXT NOT NULL, `visibility` TEXT NOT NULL, `attachmentsJson` TEXT NOT NULL, `baseUpdateTimeEpochMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`accountKey`, `draftKey`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `draftKey` TEXT NOT NULL, `targetMemoName` TEXT, `content` TEXT NOT NULL, `visibility` TEXT NOT NULL, `attachmentsJson` TEXT NOT NULL, `baseUpdateTimeEpochMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, `newMemoId` TEXT, `outcomeUnknown` INTEGER NOT NULL, PRIMARY KEY(`accountKey`, `draftKey`))",
         "fields": [
           {
             "fieldPath": "accountKey",
@@ -260,6 +260,17 @@
             "columnName": "updatedAtMs",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "newMemoId",
+            "columnName": "newMemoId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "outcomeUnknown",
+            "columnName": "outcomeUnknown",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -273,7 +284,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '66a0e1747c583aa5267d09f99587586d')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9cf788c0b0b306e7cfabbbb172f53384')"
     ]
   }
 }

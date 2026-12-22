@@ -109,8 +109,11 @@
     <string name="editor_conflict_overwrite">覆盖（保存我的内容）</string>
     <string name="editor_conflict_discard">放弃我的修改</string>
     <string name="editor_conflict_copy">复制我的内容</string>
-    <string name="editor_discard_title">放弃未保存的修改？</string>
-    <string name="editor_discard_summary">当前修改尚未保存，退出后将丢弃草稿。</string>
+    <string name="editor_conflict_copied">已复制我的内容</string>
+    <string name="editor_draft_restored">已恢复未保存的草稿</string>
+    <string name="editor_discard_title">未保存的修改</string>
+    <string name="editor_discard_summary">当前修改尚未保存。可以保留草稿稍后继续，或放弃本次修改。</string>
+    <string name="editor_discard_keep">保留草稿并退出</string>
     <string name="editor_discard_cancel">继续编辑</string>
     <string name="editor_discard_confirm">放弃</string>
 

@@ -6,7 +6,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.brycewg.rememos.data.attachments.AttachmentFileStore
+import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
+import com.brycewg.rememos.data.attachments.DraftLocalFile
 import com.brycewg.rememos.data.attachments.AttachmentTooLargeException
 import com.brycewg.rememos.data.attachments.sanitizeAttachmentFilename
 import com.brycewg.rememos.data.local.MemoEntity
@@ -58,6 +59,9 @@ data class EditorUiState(
     val conflict: MemoEntity? = null,
     val showDiscardDialog: Boolean = false,
     val shouldExit: Boolean = false,
+    val draftRestored: Boolean = false,
+    val importingAttachments: Int = 0,
+    val outcomeUnknown: Boolean = false,
 )
 
 class EditorViewModel(
@@ -67,7 +71,7 @@ class EditorViewModel(
     private val targetMemoName: String?,
     private val localStore: MemoLocalStore,
     private val drafts: EditorDraftRepository,
-    private val fileStore: AttachmentFileStore,
+    private val fileStore: DraftAttachmentFiles,
     private val mutationService: MemoMutationService,
     private val uploadService: AttachmentUploadService,
     private val clientProvider: () -> MemosApiClient?,
@@ -84,6 +88,7 @@ class EditorViewModel(
     private var autosaveJob: Job? = null
     private var loaded = false
     private var draftClosed = false
+    private val importJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Job>()
 
     init {
         viewModelScope.launch {
@@ -180,6 +185,8 @@ class EditorViewModel(
                     baseUpdateTimeEpochMs = baseUpdate,
                     baselineContent = baselineContent,
                     baselineVisibility = baselineVisibility,
+                    draftRestored = draft != null,
+                    outcomeUnknown = draft?.outcomeUnknown ?: false,
                     isDirty = isEditorDirty(
                         isNew = isNew,
                         content = content,
@@ -230,7 +237,10 @@ class EditorViewModel(
     }
 
     fun flushDraft() {
-        if (!loaded || draftClosed) return
+        val current = _state.value
+        // Saving already persisted the draft before the request; a stop callback during the
+        // network write must not resurrect a draft that the server success just cleared.
+        if (!loaded || draftClosed || current.isSaving) return
         autosaveJob?.cancel()
         viewModelScope.launch {
             runCatching { persistDraft() }
@@ -249,10 +259,11 @@ class EditorViewModel(
         }
     }
 
-    private suspend fun persistDraft(): EditorDraft? {
+    private suspend fun persistDraft(allowSaving: Boolean = false): EditorDraft? {
         if (draftClosed) return null
         val snapshot = _state.value
         if (snapshot.loading) return null
+        if (snapshot.isSaving && !allowSaving) return null
         val result = withContext(Dispatchers.IO) {
             if (!snapshot.isDirty) {
                 val current = drafts.getDraft(accountKey, draftKey)
@@ -297,63 +308,95 @@ class EditorViewModel(
     }
 
     fun addAttachment(uri: Uri) {
+        addAttachmentFrom { fileStore.importUri(uri) }
+    }
+
+    internal fun addAttachmentFrom(source: suspend () -> Result<DraftLocalFile>) {
         val current = _state.value
         if (!loaded || draftClosed || current.loading || current.isSaving) return
-        viewModelScope.launch {
-            val imported = fileStore.importUri(uri)
-            val file = imported.getOrNull()
-            if (file == null) {
-                val error = imported.exceptionOrNull()
-                val message = if (error is AttachmentTooLargeException) {
-                    "附件超过大小上限（16 MB）"
-                } else {
-                    "无法读取所选文件"
+        _state.update { it.copy(importingAttachments = it.importingAttachments + 1) }
+        val job = viewModelScope.launch {
+            try {
+                val imported = try {
+                    source()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
                 }
-                _messages.tryEmit(message)
-                return@launch
-            }
-            val attachment = DraftAttachment(
-                id = UUID.randomUUID().toString(),
-                filename = sanitizeAttachmentFilename(file.filename),
-                mimeType = file.mimeType,
-                sizeBytes = file.sizeBytes,
-                localPath = file.path,
-                status = DraftAttachmentStatus.PENDING,
-            )
-            val snapshot = _state.value
-            val fallback = EditorDraft(
-                accountKey = accountKey,
-                draftKey = draftKey,
-                targetMemoName = targetMemoName,
-                content = snapshot.content,
-                visibility = snapshot.visibility,
-                baseUpdateTimeEpochMs = snapshot.baseUpdateTimeEpochMs,
-                updatedAtMs = System.currentTimeMillis(),
-            )
-            val saved = try {
-                withContext(Dispatchers.IO) {
-                    drafts.addAttachment(
-                        accountKey = accountKey,
-                        draftKey = draftKey,
-                        targetMemoName = targetMemoName,
-                        fallback = fallback,
-                        attachment = attachment,
-                        updatedAtMs = System.currentTimeMillis(),
+                val file = imported.getOrNull()
+                if (draftClosed) {
+                    file?.let { fileStore.delete(it.path) }
+                    return@launch
+                }
+                if (file == null) {
+                    val error = imported.exceptionOrNull()
+                    val message = if (error is AttachmentTooLargeException) {
+                        "附件超过大小上限（16 MB）"
+                    } else {
+                        "无法读取所选文件"
+                    }
+                    _messages.tryEmit(message)
+                    return@launch
+                }
+                val attachment = DraftAttachment(
+                    id = UUID.randomUUID().toString(),
+                    filename = sanitizeAttachmentFilename(file.filename),
+                    mimeType = file.mimeType,
+                    sizeBytes = file.sizeBytes,
+                    localPath = file.path,
+                    status = DraftAttachmentStatus.PENDING,
+                )
+                val snapshot = _state.value
+                val fallback = EditorDraft(
+                    accountKey = accountKey,
+                    draftKey = draftKey,
+                    targetMemoName = targetMemoName,
+                    content = snapshot.content,
+                    visibility = snapshot.visibility,
+                    baseUpdateTimeEpochMs = snapshot.baseUpdateTimeEpochMs,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                val saved = try {
+                    withContext(Dispatchers.IO) {
+                        drafts.addAttachment(
+                            accountKey = accountKey,
+                            draftKey = draftKey,
+                            targetMemoName = targetMemoName,
+                            fallback = fallback,
+                            attachment = attachment,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    }
+                } catch (_: Exception) {
+                    fileStore.delete(file.path)
+                    _messages.tryEmit("无法保存附件草稿")
+                    return@launch
+                }
+                if (draftClosed) {
+                    fileStore.delete(file.path)
+                    withContext(Dispatchers.IO) {
+                        runCatching { drafts.deleteIfMatches(saved) }
+                    }
+                    return@launch
+                }
+                _state.update { state ->
+                    state.copy(
+                        attachments = saved.attachments,
+                        isDirty = true,
                     )
                 }
-            } catch (_: Exception) {
-                fileStore.delete(file.path)
-                _messages.tryEmit("无法保存附件草稿")
-                return@launch
+                submitUpload(attachment)
+            } finally {
+                _state.update { state ->
+                    state.copy(
+                        importingAttachments = (state.importingAttachments - 1).coerceAtLeast(0),
+                    )
+                }
             }
-            _state.update { state ->
-                state.copy(
-                    attachments = saved.attachments,
-                    isDirty = true,
-                )
-            }
-            submitUpload(attachment)
         }
+        importJobs += job
+        job.invokeOnCompletion { importJobs.remove(job) }
     }
 
     private fun submitUpload(attachment: DraftAttachment) {
@@ -377,7 +420,6 @@ class EditorViewModel(
             accountKey = accountKey,
             draftKey = draftKey,
             attachment = attachment,
-            memoName = targetMemoName,
             client = client,
             onEvent = { event ->
                 viewModelScope.launch { handleUploadEvent(event) }
@@ -448,7 +490,7 @@ class EditorViewModel(
 
     fun retryUpload(attachmentId: String) {
         val current = _state.value
-        if (!loaded || current.loading || current.isSaving) return
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
         val attachment = current.attachments.firstOrNull { it.id == attachmentId } ?: return
         if (attachment.uploaded || attachment.localPath.isNullOrBlank()) return
         viewModelScope.launch {
@@ -476,13 +518,8 @@ class EditorViewModel(
 
     fun removeAttachment(attachmentId: String) {
         val current = _state.value
-        if (!loaded || current.loading || current.isSaving) return
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
         val attachment = current.attachments.firstOrNull { it.id == attachmentId } ?: return
-        if (!isNew && attachment.uploaded) {
-            // Uploaded files on an existing memo are already linked server-side.
-            _messages.tryEmit("已有笔记的已上传附件不能在此移除")
-            return
-        }
         uploadService.cancelUpload(accountKey, draftKey, attachmentId)
         viewModelScope.launch {
             val updated = withContext(Dispatchers.IO) {
@@ -504,6 +541,16 @@ class EditorViewModel(
                     progressById = state.progressById - attachmentId,
                 ).withDerivedDirty()
             }
+            if (attachment.uploaded && !current.outcomeUnknown) {
+                clientProvider()?.let { client ->
+                    mutationService.submitCleanupOrphanAttachments(
+                        accountKey = accountKey,
+                        memoKey = "$draftKey:${attachment.id}",
+                        attachments = listOf(attachment),
+                        client = client,
+                    )
+                }
+            }
             scheduleAutosave()
         }
     }
@@ -520,9 +567,10 @@ class EditorViewModel(
                 _state.update { it.copy(showDiscardDialog = true) }
             }
         } else {
-            flushThen {
-                _state.update { it.copy(shouldExit = true) }
-            }
+            draftClosed = true
+            importJobs.forEach { it.cancel() }
+            autosaveJob?.cancel()
+            _state.update { it.copy(shouldExit = true) }
         }
     }
 
@@ -534,22 +582,45 @@ class EditorViewModel(
         discardAndExit()
     }
 
+    fun keepDraftAndExit() {
+        autosaveJob?.cancel()
+        viewModelScope.launch {
+            runCatching { persistDraft(allowSaving = false) }
+            draftClosed = true
+            importJobs.forEach { it.cancel() }
+            _state.update { it.copy(showDiscardDialog = false, shouldExit = true) }
+        }
+    }
+
     fun dismissConflict() {
         _state.update { it.copy(conflict = null) }
     }
 
     fun overwriteConflict() {
-        _state.update { it.copy(conflict = null) }
-        save(forceOverwrite = true)
+        val latest = _state.value.conflict ?: return
+        // Overwrite only the version shown in the conflict dialog. If the server changed again in
+        // the meantime, the next save reports another conflict instead of blindly clobbering it.
+        _state.update {
+            it.copy(
+                conflict = null,
+                baseUpdateTimeEpochMs = latest.updateTimeEpochMs,
+                outcomeUnknown = false,
+            )
+        }
+        save()
     }
 
     fun discardAfterConflict() {
         discardAndExit()
     }
 
-    fun save(forceOverwrite: Boolean = false) {
+    fun save() {
         val current = _state.value
         if (!loaded || draftClosed || current.loading || current.isSaving) return
+        if (current.importingAttachments > 0) {
+            _messages.tryEmit("附件正在处理，请稍候")
+            return
+        }
         if (current.attachments.any {
                 it.status == DraftAttachmentStatus.UPLOADING ||
                     it.status == DraftAttachmentStatus.PENDING
@@ -576,7 +647,7 @@ class EditorViewModel(
         _state.update { it.copy(isSaving = true, conflict = null) }
         viewModelScope.launch {
             val savedDraft = try {
-                persistDraft()
+                persistDraft(allowSaving = true)
             } catch (_: Exception) {
                 null
             }
@@ -609,6 +680,7 @@ class EditorViewModel(
                 mutationService.submitCreate(
                     accountKey = accountKey,
                     draftKey = draftKey,
+                    currentUserResource = currentUserResource,
                     content = current.content,
                     visibility = current.visibility,
                     attachments = uploaded,
@@ -624,7 +696,6 @@ class EditorViewModel(
                     content = current.content,
                     visibility = current.visibility,
                     baseUpdateTimeEpochMs = current.baseUpdateTimeEpochMs,
-                    forceOverwrite = forceOverwrite,
                     submittedDraft = submitted,
                     client = client,
                     onResult = onResult,
@@ -637,17 +708,18 @@ class EditorViewModel(
         when (result) {
             is MemoMutationResult.Success -> {
                 draftClosed = true
+                importJobs.forEach { it.cancel() }
                 _state.update { it.copy(isSaving = false, shouldExit = true) }
             }
             is MemoMutationResult.Conflict -> {
-                _state.update { it.copy(isSaving = false, conflict = result.latest) }
+                _state.update { it.copy(isSaving = false, conflict = result.latest, outcomeUnknown = false) }
             }
             is MemoMutationResult.Unknown -> {
-                _state.update { it.copy(isSaving = false) }
+                _state.update { it.copy(isSaving = false, outcomeUnknown = true) }
                 _messages.tryEmit(result.message)
             }
             is MemoMutationResult.Failure -> {
-                _state.update { it.copy(isSaving = false) }
+                _state.update { it.copy(isSaving = false, outcomeUnknown = false) }
                 _messages.tryEmit(result.message)
             }
         }
@@ -657,16 +729,30 @@ class EditorViewModel(
         draftClosed = true
         val current = _state.value
         autosaveJob?.cancel()
+        importJobs.forEach { it.cancel() }
         current.attachments.forEach { attachment ->
             uploadService.cancelUpload(accountKey, draftKey, attachment.id)
         }
         _state.update { it.copy(showDiscardDialog = false, conflict = null) }
         viewModelScope.launch {
+            var stored: EditorDraft? = null
             withContext(Dispatchers.IO) {
-                val stored = runCatching { drafts.getDraft(accountKey, draftKey) }.getOrNull()
+                stored = runCatching { drafts.getDraft(accountKey, draftKey) }.getOrNull()
                 runCatching { drafts.deleteDraft(accountKey, draftKey) }
                 stored?.attachments?.forEach { fileStore.delete(it.localPath) }
                 current.attachments.forEach { fileStore.delete(it.localPath) }
+            }
+            val outcomeUnknown = stored?.outcomeUnknown ?: current.outcomeUnknown
+            val attachments = stored?.attachments ?: current.attachments
+            if (!outcomeUnknown) {
+                clientProvider()?.let { client ->
+                    mutationService.submitCleanupOrphanAttachments(
+                        accountKey = accountKey,
+                        memoKey = draftKey,
+                        attachments = attachments,
+                        client = client,
+                    )
+                }
             }
             _state.update { it.copy(shouldExit = true) }
         }
@@ -693,7 +779,7 @@ class EditorViewModel(
             name: String?,
             localStore: MemoLocalStore,
             drafts: EditorDraftRepository,
-            fileStore: AttachmentFileStore,
+            fileStore: DraftAttachmentFiles,
             mutationService: MemoMutationService,
             uploadService: AttachmentUploadService,
             clientProvider: () -> MemosApiClient?,

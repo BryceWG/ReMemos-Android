@@ -66,16 +66,39 @@ class MemoTaskToggleService(
         line: Int,
         checked: Boolean,
         client: MemosApiClient,
-    ): Job? = coordinator.submit(accountKey, name, onResult = { outcome ->
-        _outcomes.tryEmit(TaskToggleEvent(accountKey, name, outcome))
-    }) {
-        try {
-            executeToggle(accountKey, name, line, checked, client)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            TaskToggleOutcome.Failure("更新待办失败，请重试")
+    ): Job? {
+        val job = coordinator.submit(
+            accountKey,
+            name,
+            onResult = { outcome ->
+                _outcomes.tryEmit(TaskToggleEvent(accountKey, name, outcome))
+            },
+            onFailure = { error ->
+                if (error is WritesDisabledException) {
+                    TaskToggleOutcome.Failure("当前会话已结束，无法更新待办")
+                } else {
+                    TaskToggleOutcome.Failure("更新待办失败，请重试")
+                }
+            },
+        ) {
+            try {
+                executeToggle(accountKey, name, line, checked, client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                TaskToggleOutcome.Failure("更新待办失败，请重试")
+            }
         }
+        if (job == null) {
+            _outcomes.tryEmit(
+                TaskToggleEvent(
+                    accountKey,
+                    name,
+                    TaskToggleOutcome.Failure("当前会话已结束，无法更新待办"),
+                ),
+            )
+        }
+        return job
     }
 
     suspend fun toggleTask(

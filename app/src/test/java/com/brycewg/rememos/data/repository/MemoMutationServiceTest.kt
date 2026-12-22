@@ -38,7 +38,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
-private class FakeDraftDao : DraftDao {
+internal class FakeDraftDao : DraftDao {
     private val drafts = LinkedHashMap<String, DraftEntity>()
     private val version = MutableStateFlow(0)
     private fun key(accountKey: String, draftKey: String) = "$accountKey\u0000$draftKey"
@@ -102,7 +102,7 @@ private class FakeDraftDao : DraftDao {
     }
 }
 
-private class MutationTestStore(initial: List<MemoEntity> = emptyList()) : MemoLocalStore {
+internal class MutationTestStore(initial: List<MemoEntity> = emptyList()) : MemoLocalStore {
     val memos = LinkedHashMap<String, MemoEntity>()
     val pending = mutableMapOf<String, MutableSet<String>>()
     private val version = MutableStateFlow(0)
@@ -351,8 +351,7 @@ class MemoMutationServiceTest {
             currentUserResource = "users/1",
             content = "my edit",
             visibility = "PRIVATE",
-            baseUpdateTimeEpochMs = baseMs,
-            forceOverwrite = true,
+            baseUpdateTimeEpochMs = parseRfc3339ToEpochMs("2026-12-22T10:05:00Z")!!,
             submittedDraft = drafts.getDraft(accountKey, name),
             client = client,
         )
@@ -432,10 +431,12 @@ class MemoMutationServiceTest {
 
     @Test
     fun saveEditPreservesExistingAndNewlyUploadedAttachments() = runBlocking {
-        val existingAttachment = """{"name":"attachments/old","filename":"old.png","type":"image/png","size":"10"}"""
-        val existingJson = "[$existingAttachment]"
+        val oldAttachment = """{"name":"attachments/old","filename":"old.png","type":"image/png","size":"10"}"""
+        val remoteAttachment = """{"name":"attachments/remote","filename":"remote.png","type":"image/png","size":"11"}"""
+        val newAttachment = """{"name":"attachments/new","filename":"new.txt","type":"text/plain","size":"5"}"""
+        // Local cache only has the old attachment; another client added "remote" on the server.
         val store = MutationTestStore(
-            listOf(memo(content = "old", attachmentsJson = existingJson)),
+            listOf(memo(content = "old", attachmentsJson = "[$oldAttachment]")),
         )
         val drafts = EditorDraftRepository(FakeDraftDao())
         val uploaded = DraftAttachment(
@@ -455,13 +456,36 @@ class MemoMutationServiceTest {
         val submitted = savedDraft(
             drafts,
             content = "old",
-            visibility = "PUBLIC",
+            visibility = "PRIVATE",
             attachments = listOf(uploaded),
         )
-        val client = client { request ->
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { request ->
             when (request.method) {
-                HttpMethod.Get -> json(memoJson(content = "old", attachments = existingAttachment))
-                HttpMethod.Patch -> json(memoJson(content = "old", visibility = "PUBLIC"))
+                HttpMethod.Get -> json(
+                    memoJson(
+                        content = "old",
+                        visibility = "PRIVATE",
+                        attachments = "$oldAttachment,$remoteAttachment",
+                    ),
+                )
+                HttpMethod.Patch -> {
+                    assertEquals("attachments", request.url.parameters["updateMask"])
+                    val body = Json.parseToJsonElement(request.bodyText()).jsonObject
+                    assertEquals(setOf("attachments"), body.keys)
+                    val sent = body["attachments"].toString()
+                    assertTrue(sent.contains("attachments/old"))
+                    assertTrue(sent.contains("attachments/remote"))
+                    assertTrue(sent.contains("attachments/new"))
+                    json(
+                        memoJson(
+                            content = "old",
+                            visibility = "PRIVATE",
+                            updateTime = "2026-12-22T10:01:00Z",
+                            attachments = "$oldAttachment,$remoteAttachment,$newAttachment",
+                        ),
+                    )
+                }
                 else -> error("unexpected ${request.method}")
             }
         }
@@ -471,7 +495,7 @@ class MemoMutationServiceTest {
             name = name,
             currentUserResource = "users/1",
             content = "old",
-            visibility = "PUBLIC",
+            visibility = "PRIVATE",
             baseUpdateTimeEpochMs = baseMs,
             submittedDraft = submitted,
             client = client,
@@ -479,7 +503,8 @@ class MemoMutationServiceTest {
         assertTrue(result is MemoMutationResult.Success)
         val saved = store.getMemo(accountKey, name)!!
         val names = decodeAttachments(saved.attachmentsJson).map { it.name }.toSet()
-        assertEquals(setOf("attachments/old", "attachments/new"), names)
+        assertEquals(setOf("attachments/old", "attachments/remote", "attachments/new"), names)
+        assertNull(drafts.getDraft(accountKey, name))
     }
 
     @Test
@@ -514,12 +539,13 @@ class MemoMutationServiceTest {
         )
         val requests = mutableListOf<HttpRequestData>()
         val client = client(requests) { request ->
-            assertEquals(HttpMethod.Post, request.method)
+            assertTrue(request.method == HttpMethod.Post || request.method == HttpMethod.Get)
             throw IOException("connection reset")
         }
         val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
         val result = service.create(
             accountKey = accountKey,
+            currentUserResource = "users/1",
             content = "new note",
             visibility = "PRIVATE",
             attachments = emptyList(),
@@ -528,9 +554,12 @@ class MemoMutationServiceTest {
         )
         assertTrue(result is MemoMutationResult.Unknown)
         assertEquals("结果未知，请先刷新确认，避免重复新建", (result as MemoMutationResult.Unknown).message)
-        assertEquals(listOf(HttpMethod.Post), requests.map { it.method })
+        assertEquals(1, requests.count { it.method == HttpMethod.Post })
+        assertEquals(HttpMethod.Post, requests.first().method)
+        assertTrue(requests.drop(1).all { it.method == HttpMethod.Get })
         assertTrue(store.memos.isEmpty())
         assertNotNull(drafts.getDraft(accountKey, NEW_DRAFT_KEY))
+        assertEquals(true, drafts.getDraft(accountKey, NEW_DRAFT_KEY)?.outcomeUnknown)
     }
 
     @Test
@@ -544,16 +573,19 @@ class MemoMutationServiceTest {
             target = null,
         )
         val requests = mutableListOf<HttpRequestData>()
+        val submittedId = submitted.newMemoId!!
+        val createdName = "memos/$submittedId"
         val client = client(requests) { request ->
             when (request.method) {
                 HttpMethod.Post -> {
+                    assertEquals(submittedId, request.url.parameters["memoId"])
                     val body = Json.parseToJsonElement(request.bodyText()).jsonObject
                     assertEquals("new note", body["content"]?.jsonPrimitive?.content)
                     assertEquals("PRIVATE", body["visibility"]?.jsonPrimitive?.content)
                     json(
                         memoJson(
                             content = "new note",
-                            name = "memos/created",
+                            name = createdName,
                             updateTime = "2026-12-22T10:01:00Z",
                         ),
                     )
@@ -564,6 +596,7 @@ class MemoMutationServiceTest {
         val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
         val result = service.create(
             accountKey = accountKey,
+            currentUserResource = "users/1",
             content = "new note",
             visibility = "PRIVATE",
             attachments = emptyList(),
@@ -572,8 +605,8 @@ class MemoMutationServiceTest {
         )
         assertTrue(result is MemoMutationResult.Success)
         assertTrue((result as MemoMutationResult.Success).created)
-        assertEquals("new note", store.getMemo(accountKey, "memos/created")?.content)
-        assertEquals("SYNCED", store.getMemo(accountKey, "memos/created")?.syncStatus)
+        assertEquals("new note", store.getMemo(accountKey, createdName)?.content)
+        assertEquals("SYNCED", store.getMemo(accountKey, createdName)?.syncStatus)
         assertNull(drafts.getDraft(accountKey, NEW_DRAFT_KEY))
     }
 
@@ -824,5 +857,420 @@ class MemoMutationServiceTest {
         assertTrue(store.getMemo(accountKey, name)!!.state == "ARCHIVED")
         assertTrue(awaitSubmit { service.submitDelete(accountKey, name, "users/1", client, it) } is MemoMutationResult.Success)
         assertNull(store.getMemo(accountKey, name))
+    }
+
+    @Test
+    fun overwriteUsesConflictUpdateTimeAsNewBaseAndReConflictsIfServerChangedAgain() = runBlocking {
+        val store = MutationTestStore(listOf(memo(content = "base")))
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val submitted = savedDraft(drafts, content = "my edit")
+        val requests = mutableListOf<HttpRequestData>()
+        var serverContent = "remote v2"
+        var serverUpdate = "2026-12-22T10:05:00Z"
+        var patchCount = 0
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> json(memoJson(content = serverContent, updateTime = serverUpdate))
+                HttpMethod.Patch -> {
+                    patchCount++
+                    serverContent = "my edit"
+                    serverUpdate = "2026-12-22T10:09:00Z"
+                    json(memoJson(content = serverContent, updateTime = serverUpdate))
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val first = service.saveEdit(
+            accountKey = accountKey,
+            name = name,
+            currentUserResource = "users/1",
+            content = "my edit",
+            visibility = "PRIVATE",
+            baseUpdateTimeEpochMs = baseMs,
+            submittedDraft = submitted,
+            client = client,
+        )
+        assertTrue(first is MemoMutationResult.Conflict)
+        val conflictBase = parseRfc3339ToEpochMs("2026-12-22T10:05:00Z")!!
+        assertEquals(conflictBase, (first as MemoMutationResult.Conflict).latest.updateTimeEpochMs)
+
+        // Server changed again after the conflict dialog was shown: overwrite must conflict again.
+        serverContent = "remote v3"
+        serverUpdate = "2026-12-22T10:07:00Z"
+        val second = service.saveEdit(
+            accountKey = accountKey,
+            name = name,
+            currentUserResource = "users/1",
+            content = "my edit",
+            visibility = "PRIVATE",
+            baseUpdateTimeEpochMs = conflictBase,
+            submittedDraft = drafts.getDraft(accountKey, name),
+            client = client,
+        )
+        assertTrue(second is MemoMutationResult.Conflict)
+        assertEquals("remote v3", (second as MemoMutationResult.Conflict).latest.content)
+        assertEquals(0, patchCount)
+
+        val latestBase = parseRfc3339ToEpochMs("2026-12-22T10:07:00Z")!!
+        val third = service.saveEdit(
+            accountKey = accountKey,
+            name = name,
+            currentUserResource = "users/1",
+            content = "my edit",
+            visibility = "PRIVATE",
+            baseUpdateTimeEpochMs = latestBase,
+            submittedDraft = drafts.getDraft(accountKey, name),
+            client = client,
+        )
+        assertTrue(third is MemoMutationResult.Success)
+        assertEquals(1, patchCount)
+        assertEquals("my edit", store.getMemo(accountKey, name)?.content)
+        assertNull(drafts.getDraft(accountKey, name))
+    }
+
+    @Test
+    fun saveEditRetryAfterUnknownPatchSucceedsWhenServerAlreadyMatchesContentVisibilityAndAttachments() = runBlocking {
+        val oldAttachment = """{"name":"attachments/old","filename":"old.png","type":"image/png","size":"10"}"""
+        val newAttachmentJson = """{"name":"attachments/new","filename":"new.txt","type":"text/plain","size":"5"}"""
+        val store = MutationTestStore(listOf(memo(content = "base", attachmentsJson = "[$oldAttachment]")))
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val uploaded = DraftAttachment(
+            id = "new-file",
+            filename = "new.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = null,
+            attachment = com.brycewg.rememos.data.remote.memos.AttachmentDto(
+                name = "attachments/new",
+                filename = "new.txt",
+                type = "text/plain",
+                size = "5",
+            ),
+            status = DraftAttachmentStatus.UPLOADED,
+        )
+        val submitted = savedDraft(
+            drafts,
+            content = "my edit",
+            visibility = "PUBLIC",
+            attachments = listOf(uploaded),
+        )
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> json(
+                    memoJson(
+                        content = "my edit",
+                        visibility = "PUBLIC",
+                        updateTime = "2026-12-22T10:05:00Z",
+                        attachments = "$oldAttachment,$newAttachmentJson",
+                    ),
+                )
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val result = service.saveEdit(
+            accountKey = accountKey,
+            name = name,
+            currentUserResource = "users/1",
+            content = "my edit",
+            visibility = "PUBLIC",
+            baseUpdateTimeEpochMs = baseMs,
+            submittedDraft = submitted,
+            client = client,
+        )
+        assertTrue(result is MemoMutationResult.Success)
+        assertEquals(listOf(HttpMethod.Get), requests.map { it.method })
+        assertEquals("my edit", store.getMemo(accountKey, name)?.content)
+        assertNull(drafts.getDraft(accountKey, name))
+    }
+
+    @Test
+    fun createUnknownPrecheckFindsExistingThenPreservesNewerDraftEdits() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val submitted = savedDraft(
+            drafts,
+            content = "draft v2",
+            draftKey = NEW_DRAFT_KEY,
+            target = null,
+        )
+        val memoId = submitted.newMemoId!!
+        drafts.markOutcomeUnknown(accountKey, NEW_DRAFT_KEY, true)
+        val existingName = "memos/$memoId"
+        val requests = mutableListOf<HttpRequestData>()
+        var serverContent = "created v1"
+        var serverUpdate = "2026-12-22T10:00:00Z"
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> json(memoJson(content = serverContent, name = existingName, updateTime = serverUpdate))
+                HttpMethod.Patch -> {
+                    assertEquals("content", request.url.parameters["updateMask"])
+                    serverContent = "draft v2"
+                    serverUpdate = "2026-12-22T10:03:00Z"
+                    json(memoJson(content = serverContent, name = existingName, updateTime = serverUpdate))
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val result = service.create(
+            accountKey = accountKey,
+            currentUserResource = "users/1",
+            content = "draft v2",
+            visibility = "PRIVATE",
+            attachments = emptyList(),
+            submittedDraft = drafts.getDraft(accountKey, NEW_DRAFT_KEY),
+            client = client,
+        )
+        assertTrue("result=$result", result is MemoMutationResult.Success)
+        assertFalse((result as MemoMutationResult.Success).created)
+        assertEquals(listOf(HttpMethod.Get, HttpMethod.Get, HttpMethod.Patch), requests.map { it.method })
+        assertEquals("draft v2", store.getMemo(accountKey, existingName)?.content)
+        assertNull(drafts.getDraft(accountKey, NEW_DRAFT_KEY))
+    }
+
+    @Test
+    fun createTimeoutConfirmFoundSameContentClearsDraftWithoutPatch() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val submitted = savedDraft(
+            drafts,
+            content = "new note",
+            draftKey = NEW_DRAFT_KEY,
+            target = null,
+        )
+        val memoId = submitted.newMemoId!!
+        val existingName = "memos/$memoId"
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Post -> {
+                    assertEquals(memoId, request.url.parameters["memoId"])
+                    throw IOException("timeout")
+                }
+                HttpMethod.Get -> json(
+                    memoJson(
+                        content = "new note",
+                        name = existingName,
+                        updateTime = "2026-12-22T10:00:00Z",
+                    ),
+                )
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val result = service.create(
+            accountKey = accountKey,
+            currentUserResource = "users/1",
+            content = "new note",
+            visibility = "PRIVATE",
+            attachments = emptyList(),
+            submittedDraft = submitted,
+            client = client,
+        )
+        assertTrue("result=$result", result is MemoMutationResult.Success)
+        assertEquals(listOf(HttpMethod.Post, HttpMethod.Get, HttpMethod.Get), requests.map { it.method })
+        assertNotNull(store.getMemo(accountKey, existingName))
+        assertNull(drafts.getDraft(accountKey, NEW_DRAFT_KEY))
+    }
+
+    @Test
+    fun createConfirmedNotFoundKeepsDraftAndRetryUsesSameMemoId() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val submitted = savedDraft(
+            drafts,
+            content = "new note",
+            draftKey = NEW_DRAFT_KEY,
+            target = null,
+        )
+        val memoId = submitted.newMemoId!!
+        val existingName = "memos/$memoId"
+        val requests = mutableListOf<HttpRequestData>()
+        var postAttempts = 0
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Post -> {
+                    assertEquals(memoId, request.url.parameters["memoId"])
+                    postAttempts++
+                    if (postAttempts == 1) {
+                        throw IOException("connection reset")
+                    }
+                    json(
+                        memoJson(
+                            content = "new note",
+                            name = existingName,
+                            updateTime = "2026-12-22T10:00:00Z",
+                        ),
+                    )
+                }
+                HttpMethod.Get -> json("""{"message":"not found"}""", HttpStatusCode.NotFound)
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val first = service.create(
+            accountKey = accountKey,
+            currentUserResource = "users/1",
+            content = "new note",
+            visibility = "PRIVATE",
+            attachments = emptyList(),
+            submittedDraft = submitted,
+            client = client,
+        )
+        assertTrue(first is MemoMutationResult.Failure)
+        val remaining = drafts.getDraft(accountKey, NEW_DRAFT_KEY)
+        assertNotNull(remaining)
+        assertEquals(memoId, remaining?.newMemoId)
+        assertFalse(remaining?.outcomeUnknown ?: true)
+
+        val second = service.create(
+            accountKey = accountKey,
+            currentUserResource = "users/1",
+            content = "new note",
+            visibility = "PRIVATE",
+            attachments = emptyList(),
+            submittedDraft = drafts.getDraft(accountKey, NEW_DRAFT_KEY),
+            client = client,
+        )
+        assertTrue(second is MemoMutationResult.Success)
+        assertEquals(listOf(HttpMethod.Post, HttpMethod.Get, HttpMethod.Post), requests.map { it.method })
+        assertNotNull(store.getMemo(accountKey, existingName))
+        assertNull(drafts.getDraft(accountKey, NEW_DRAFT_KEY))
+
+        // A fresh new draft after success must get a brand new client memo id.
+        val next = savedDraft(drafts, content = "next", draftKey = NEW_DRAFT_KEY, target = null)
+        assertNotNull(next.newMemoId)
+        assertTrue(next.newMemoId != memoId)
+    }
+
+    @Test
+    fun create409ConfirmsExistingAndUpdatesDifferentDraftContent() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val submitted = savedDraft(
+            drafts,
+            content = "draft newer",
+            draftKey = NEW_DRAFT_KEY,
+            target = null,
+        )
+        val memoId = submitted.newMemoId!!
+        val existingName = "memos/$memoId"
+        val requests = mutableListOf<HttpRequestData>()
+        var serverContent = "older"
+        var serverUpdate = "2026-12-22T10:00:00Z"
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Post -> json("""{"message":"already exists"}""", HttpStatusCode.Conflict)
+                HttpMethod.Get -> json(memoJson(content = serverContent, name = existingName, updateTime = serverUpdate))
+                HttpMethod.Patch -> {
+                    assertEquals("content", request.url.parameters["updateMask"])
+                    serverContent = "draft newer"
+                    serverUpdate = "2026-12-22T10:02:00Z"
+                    json(memoJson(content = serverContent, name = existingName, updateTime = serverUpdate))
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val result = service.create(
+            accountKey = accountKey,
+            currentUserResource = "users/1",
+            content = "draft newer",
+            visibility = "PRIVATE",
+            attachments = emptyList(),
+            submittedDraft = submitted,
+            client = client,
+        )
+        assertTrue("result=$result", result is MemoMutationResult.Success)
+        assertEquals(listOf(HttpMethod.Post, HttpMethod.Get, HttpMethod.Get, HttpMethod.Patch), requests.map { it.method })
+        assertEquals("draft newer", store.getMemo(accountKey, existingName)?.content)
+        assertNull(drafts.getDraft(accountKey, NEW_DRAFT_KEY))
+    }
+
+    @Test
+    fun orphanAttachmentCleanupOnlyDeletesUploadedDraftAttachments() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { request ->
+            assertEquals(HttpMethod.Delete, request.method)
+            respond("{}", HttpStatusCode.OK)
+        }
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val uploaded = DraftAttachment(
+            id = "new-file",
+            filename = "new.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = null,
+            attachment = com.brycewg.rememos.data.remote.memos.AttachmentDto(
+                name = "attachments/uploaded-1",
+                filename = "new.txt",
+                type = "text/plain",
+                size = "5",
+            ),
+            status = DraftAttachmentStatus.UPLOADED,
+        )
+        val pending = DraftAttachment(
+            id = "pending-file",
+            filename = "p.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = "/tmp/p",
+            status = DraftAttachmentStatus.FAILED,
+        )
+        val store = MutationTestStore(listOf(memo(content = "old")))
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val done = CompletableDeferred<Unit>()
+        val job = service.submitCleanupOrphanAttachments(
+            accountKey = accountKey,
+            memoKey = name,
+            attachments = listOf(uploaded, pending),
+            client = client,
+        )
+        assertNotNull(job)
+        job?.invokeOnCompletion { done.complete(Unit) }
+        withTimeout(5_000) { done.await() }
+        assertEquals(1, requests.size)
+        assertEquals("/api/attachments/uploaded-1", requests.single().url.encodedPath)
+        assertEquals("old", store.getMemo(accountKey, name)?.content)
+        assertEquals("[]", store.getMemo(accountKey, name)?.attachmentsJson)
+    }
+
+    @Test
+    fun submitConvertsLateWriteDisabledExceptionIntoFailureResult() = runBlocking {
+        val store = MutationTestStore(listOf(memo(content = "base")))
+        val coordinator = MemoWriteCoordinator(store)
+        val patchStarted = CompletableDeferred<Unit>()
+        val releasePatch = CompletableDeferred<Unit>()
+        val client = client { request ->
+            when (request.method) {
+                HttpMethod.Patch -> {
+                    patchStarted.complete(Unit)
+                    releasePatch.await()
+                    json(memoJson(content = "base", pinned = true, updateTime = "2026-12-22T10:01:00Z"))
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(coordinator)
+        val firstResult = CompletableDeferred<MemoMutationResult>()
+        service.submitSetPinned(accountKey, name, true, "users/1", client) { firstResult.complete(it) }
+        withTimeout(5_000) { patchStarted.await() }
+
+        val secondResult = CompletableDeferred<MemoMutationResult>()
+        service.submitSetVisibility(accountKey, name, "PUBLIC", "users/1", client) { secondResult.complete(it) }
+        coordinator.disableWrites()
+        releasePatch.complete(Unit)
+
+        val first = withTimeout(5_000) { firstResult.await() }
+        val second = withTimeout(5_000) { secondResult.await() }
+        assertTrue(first is MemoMutationResult.Success)
+        assertTrue(second is MemoMutationResult.Failure)
+        assertEquals("当前会话已结束，无法操作", (second as MemoMutationResult.Failure).message)
+        assertTrue(store.getMemo(accountKey, name)!!.pinned)
+        assertEquals("PRIVATE", store.getMemo(accountKey, name)!!.visibility)
+        coordinator.enableWrites()
     }
 }

@@ -6,6 +6,7 @@ import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.brycewg.rememos.ReMemosApp
 import com.brycewg.rememos.data.attachments.AttachmentFileStore
+import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.images.ImageAuthStore
 import com.brycewg.rememos.data.images.ImageCacheCleaner
 import com.brycewg.rememos.data.images.ImageCacheManager
@@ -52,6 +53,7 @@ val appModule = module {
     single { get<ReMemosDatabase>().draftDao() }
     single<MemoLocalStore> { RoomMemoLocalStore(get()) }
     single { AttachmentFileStore(androidContext()) }
+    single<DraftAttachmentFiles> { get<AttachmentFileStore>() }
     single { EditorDraftRepository(get()) }
     single { MemoMutationTracker() }
     single { MemoWriteCoordinator(localStore = get(), mutationTracker = get()) }
