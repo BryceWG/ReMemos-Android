@@ -234,10 +234,15 @@ class MemosApiClient(
         return decodeJsonResponse(executeRaw(HttpMethod.Get, url, null), UserStatsDto.serializer())
     }
 
-    suspend fun listAttachments(pageSize: Int = 60): MemosResult<ListAttachmentsResponseDto> {
+    suspend fun listAttachments(
+        pageSize: Int = 60,
+        pageToken: String = "",
+    ): MemosResult<ListAttachmentsResponseDto> {
         val base = requireBaseUrl() ?: return MemosResult.InvalidServerUrl()
         val size = if (pageSize <= 0) 60 else pageSize
-        val url = buildUrl("$base/api/attachments", listOf("pageSize" to size.toString()))
+        val params = mutableListOf("pageSize" to size.toString())
+        if (pageToken.isNotBlank()) params += "pageToken" to pageToken.trim()
+        val url = buildUrl("$base/api/attachments", params)
         return decodeJsonResponse(executeRaw(HttpMethod.Get, url, null), ListAttachmentsResponseDto.serializer())
     }
 

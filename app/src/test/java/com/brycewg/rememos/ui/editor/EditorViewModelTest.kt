@@ -667,4 +667,146 @@ class EditorViewModelTest {
             collector.cancel()
         }
     }
+
+    @Test
+    fun conflictAfterUnknownAttachmentPatchDiscardDeletesOnlyOrphansNotServerAttached() = runBlocking {
+        val oldAttachment = """{"name":"attachments/old","filename":"old.png","type":"image/png","size":"10"}"""
+        val uploadedServer = """{"name":"attachments/uploaded-b","filename":"b.txt","type":"text/plain","size":"5"}"""
+        val store = MutationTestStore(listOf(memo(content = "base", attachmentsJson = "[$oldAttachment]")))
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val uploadedB = DraftAttachment(
+            id = "new-file-b",
+            filename = "b.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = "/tmp/b.txt",
+            attachment = com.brycewg.rememos.data.remote.memos.AttachmentDto(
+                name = "attachments/uploaded-b",
+                filename = "b.txt",
+                type = "text/plain",
+                size = "5",
+            ),
+            status = DraftAttachmentStatus.UPLOADED,
+        )
+        val uploadedC = DraftAttachment(
+            id = "new-file-c",
+            filename = "c.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = "/tmp/c.txt",
+            attachment = com.brycewg.rememos.data.remote.memos.AttachmentDto(
+                name = "attachments/orphan-c",
+                filename = "c.txt",
+                type = "text/plain",
+                size = "5",
+            ),
+            status = DraftAttachmentStatus.UPLOADED,
+        )
+        drafts.saveDraft(
+            EditorDraft(
+                accountKey = accountKey,
+                draftKey = name,
+                targetMemoName = name,
+                content = "changed again",
+                visibility = "PRIVATE",
+                attachments = listOf(uploadedB, uploadedC),
+                baseUpdateTimeEpochMs = baseMs,
+                updatedAtMs = 1L,
+            ),
+        )
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> json(
+                    memoJson(
+                        content = "remote latest",
+                        updateTime = "2026-12-22T10:05:00Z",
+                        attachments = "$oldAttachment,$uploadedServer",
+                    ),
+                )
+                HttpMethod.Delete -> respond("{}", HttpStatusCode.OK)
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val vm = createViewModel(store, drafts, files, client, targetMemoName = name)
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("changed again")
+        vm.save()
+        waitUntil { !vm.state.value.isSaving && vm.state.value.conflict != null }
+        assertEquals("remote latest", vm.state.value.conflict?.content)
+        // The conflict GET returned the latest server memo (old + uploaded-b); outcomeUnknown was
+        // cleared by the definite conflict, so cleanup must still exclude uploaded-b.
+        assertEquals(false, drafts.getDraft(accountKey, name)?.outcomeUnknown)
+
+        vm.discardAfterConflict()
+        waitUntil { vm.state.value.shouldExit }
+        waitUntil { requests.any { it.method == HttpMethod.Delete } }
+        Thread.sleep(100)
+        val deletes = requests.filter { it.method == HttpMethod.Delete }.map { it.url.encodedPath }
+        assertEquals(listOf("/api/attachments/orphan-c"), deletes)
+        assertNull(drafts.getDraft(accountKey, name))
+        assertTrue(files.deleted.contains("/tmp/b.txt"))
+        assertTrue(files.deleted.contains("/tmp/c.txt"))
+    }
+
+    @Test
+    fun conflictAfterUnknownAttachmentPatchRemoveAttachmentDoesNotDeleteServerAttached() = runBlocking {
+        val oldAttachment = """{"name":"attachments/old","filename":"old.png","type":"image/png","size":"10"}"""
+        val uploadedServer = """{"name":"attachments/uploaded-b","filename":"b.txt","type":"text/plain","size":"5"}"""
+        val store = MutationTestStore(listOf(memo(content = "base", attachmentsJson = "[$oldAttachment]")))
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val uploadedB = DraftAttachment(
+            id = "new-file-b",
+            filename = "b.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = null,
+            attachment = com.brycewg.rememos.data.remote.memos.AttachmentDto(
+                name = "attachments/uploaded-b",
+                filename = "b.txt",
+                type = "text/plain",
+                size = "5",
+            ),
+            status = DraftAttachmentStatus.UPLOADED,
+        )
+        drafts.saveDraft(
+            EditorDraft(
+                accountKey = accountKey,
+                draftKey = name,
+                targetMemoName = name,
+                content = "changed again",
+                visibility = "PRIVATE",
+                attachments = listOf(uploadedB),
+                baseUpdateTimeEpochMs = baseMs,
+                updatedAtMs = 1L,
+            ),
+        )
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> json(
+                    memoJson(
+                        content = "remote latest",
+                        updateTime = "2026-12-22T10:05:00Z",
+                        attachments = "$oldAttachment,$uploadedServer",
+                    ),
+                )
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val vm = createViewModel(store, drafts, files, client, targetMemoName = name)
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("changed again")
+        vm.save()
+        waitUntil { !vm.state.value.isSaving && vm.state.value.conflict != null }
+        assertEquals(false, drafts.getDraft(accountKey, name)?.outcomeUnknown)
+
+        vm.removeAttachment("new-file-b")
+        waitUntil { vm.state.value.attachments.isEmpty() }
+        Thread.sleep(100)
+        assertTrue(requests.none { it.method == HttpMethod.Delete })
+        assertTrue(drafts.getDraft(accountKey, name)?.attachments?.isEmpty() ?: true)
+    }
 }

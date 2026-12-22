@@ -22,6 +22,7 @@ import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.data.repository.AppSessionDataCleaner
 import com.brycewg.rememos.data.repository.AttachmentUploadService
 import com.brycewg.rememos.data.repository.EditorDraftRepository
+import com.brycewg.rememos.data.repository.MemoBatchService
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoMutationTracker
 import com.brycewg.rememos.data.repository.MemoSyncManager
@@ -60,6 +61,7 @@ val appModule = module {
     single { MemoSyncManager(localStore = get(), mutationTracker = get()) }
     single { MemoTaskToggleService(coordinator = get()) }
     single { MemoMutationService(coordinator = get(), drafts = get(), fileStore = get()) }
+    single { MemoBatchService(coordinator = get()) }
     single { AttachmentUploadService(coordinator = get(), drafts = get(), fileStore = get()) }
     single<SessionDataCleaner> {
         AppSessionDataCleaner(

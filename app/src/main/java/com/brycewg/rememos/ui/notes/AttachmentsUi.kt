@@ -211,6 +211,7 @@ fun ImageLightbox(
     images: List<MemoAttachmentUiModel>,
     initialIndex: Int,
     onDismiss: () -> Unit,
+    onOpenMemo: ((MemoAttachmentUiModel) -> Unit)? = null,
 ) {
     if (images.isEmpty()) return
     val pagerState = rememberPagerState(
@@ -234,6 +235,23 @@ fun ImageLightbox(
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 ZoomableLightboxImage(images[page])
+            }
+            if (onOpenMemo != null) {
+                val current = images.getOrNull(pagerState.currentPage.coerceIn(0, images.lastIndex))
+                if (current != null) {
+                    Text(
+                        text = "所属笔记",
+                        color = Color.White,
+                        style = MiuixTheme.textStyles.body2,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 28.dp, start = 20.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .clickable { onOpenMemo(current) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
             }
             Text(
                 text = stringResource(R.string.notes_lightbox_close),

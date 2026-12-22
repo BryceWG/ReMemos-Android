@@ -57,4 +57,37 @@ class FullSyncPlanTest {
         assertEquals(listOf("memos/normal"), plan.deleteNames)
         assertEquals(setOf("memos/pending-edit", "memos/pending-delete"), plan.protectedNames)
     }
+
+    @Test
+    fun skipsUnchangedRowsAndDetectsDerivedTaskFlagChanges() {
+        val existingA = memo("memos/a", content = "same")
+        val existingB = memo("memos/b", content = "literal [ ] not task").copy(hasUncheckedTasks = true)
+        val incomingA = memo("memos/a", content = "same")
+        val incomingB = memo("memos/b", content = "literal [ ] not task").copy(hasUncheckedTasks = false)
+        val plan = planFullSync(
+            existingNames = setOf("memos/a", "memos/b"),
+            incoming = listOf(incomingA, incomingB),
+            pendingNames = emptySet(),
+            existingByName = mapOf(
+                "memos/a" to existingA,
+                "memos/b" to existingB,
+            ),
+        )
+        assertEquals(listOf("memos/b"), plan.upserts.map { it.name })
+        assertEquals(false, plan.upserts.single().hasUncheckedTasks)
+    }
+
+    @Test
+    fun residualPendingRowWithSameContentIsStillSyncedBackToSyncedStatus() {
+        val existingPending = memo("memos/pending").copy(syncStatus = "PENDING")
+        val incoming = memo("memos/pending")
+        val plan = planFullSync(
+            existingNames = setOf("memos/pending"),
+            incoming = listOf(incoming),
+            pendingNames = emptySet(),
+            existingByName = mapOf("memos/pending" to existingPending),
+        )
+        assertEquals(listOf("memos/pending"), plan.upserts.map { it.name })
+        assertEquals("SYNCED", plan.upserts.single().syncStatus)
+    }
 }

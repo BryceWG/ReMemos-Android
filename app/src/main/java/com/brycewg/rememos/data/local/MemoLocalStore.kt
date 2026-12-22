@@ -1,8 +1,18 @@
 package com.brycewg.rememos.data.local
 
+import androidx.room3.RoomRawQuery
 import androidx.room3.withWriteTransaction
+import androidx.sqlite.SQLiteStatement
+import com.brycewg.rememos.data.mapper.withUpdatedContent
+import com.brycewg.rememos.domain.model.MemoListFilter
+import com.brycewg.rememos.domain.model.MemoSortField
+import com.brycewg.rememos.domain.model.MemoViewPreset
+import com.brycewg.rememos.domain.model.buildSearchPlan
+import com.brycewg.rememos.domain.model.memoMatchesSearchQuery
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 
 /** Pure sync merge plan used inside the Room write transaction and by unit tests. */
 data class FullSyncPlan(
@@ -19,14 +29,30 @@ fun planFullSync(
     existingNames: Set<String>,
     incoming: List<MemoEntity>,
     pendingNames: Set<String>,
+    existingByName: Map<String, MemoEntity> = emptyMap(),
 ): FullSyncPlan {
     val incomingByName = LinkedHashMap<String, MemoEntity>()
     for (memo in incoming) incomingByName[memo.name] = memo
-    val upserts = incomingByName.values.filter { it.name !in pendingNames }
+    val candidates = incomingByName.values.filter { it.name !in pendingNames }
+    val upserts = if (existingByName.isEmpty()) {
+        candidates
+    } else {
+        candidates.filter { incomingMemo ->
+            val current = existingByName[incomingMemo.name]
+            current == null || !sameSyncedMemo(current, incomingMemo)
+        }
+    }
     val deleteNames = existingNames.filter { it !in incomingByName && it !in pendingNames }
     val protectedNames = (incomingByName.keys + existingNames).filter { it in pendingNames }.toSet()
     return FullSyncPlan(upserts = upserts, deleteNames = deleteNames, protectedNames = protectedNames)
 }
+
+/**
+ * Compares every persisted field (including syncStatus and derived hasUncheckedTasks) so rows
+ * left PENDING without a pending operation are still re-synced back to SYNCED.
+ */
+private fun sameSyncedMemo(existing: MemoEntity, incoming: MemoEntity): Boolean =
+    existing == incoming
 
 /** Local memo storage contract used by sync and UI. */
 interface MemoLocalStore {
@@ -35,6 +61,39 @@ interface MemoLocalStore {
     fun observeArchived(accountKey: String): Flow<List<MemoEntity>>
 
     fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?>
+
+    fun observeAllMemos(accountKey: String): Flow<List<MemoEntity>> =
+        kotlinx.coroutines.flow.flow {
+            emit(getAllForAccount(accountKey).sortedWith(memoDisplayComparator))
+        }
+
+    fun observeMemoPage(
+        accountKey: String,
+        filter: MemoListFilter,
+        sortField: MemoSortField,
+        descending: Boolean,
+        pageSize: Int,
+        offset: Int,
+    ): Flow<List<MemoEntity>> = observeAllMemos(accountKey).map { all ->
+        filterAndSortMemos(all, filter, sortField, descending)
+            .drop(offset)
+            .take(pageSize)
+    }
+
+    fun observeMemoCount(
+        accountKey: String,
+        filter: MemoListFilter,
+    ): Flow<Int> = observeAllMemos(accountKey).map { all ->
+        filterAndSortMemos(all, filter, MemoSortField.CREATE_TIME, true).size
+    }
+
+    suspend fun searchMemos(accountKey: String, query: String): List<MemoEntity> =
+        getAllForAccount(accountKey)
+            .filter { entity ->
+                val explicitTags = decodeTagList(entity.tagsJson)
+                memoMatchesSearchQuery(entity.content, explicitTags, query)
+            }
+            .sortedWith(memoDisplayComparator)
 
     fun observeLastSyncedAt(accountKey: String): Flow<Long?>
 
@@ -120,6 +179,58 @@ class RoomMemoLocalStore(
     override fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?> =
         memoDao.observeMemo(accountKey, name)
 
+    override fun observeAllMemos(accountKey: String): Flow<List<MemoEntity>> =
+        memoDao.observeAllForAccount(accountKey)
+
+    override fun observeMemoPage(
+        accountKey: String,
+        filter: MemoListFilter,
+        sortField: MemoSortField,
+        descending: Boolean,
+        pageSize: Int,
+        offset: Int,
+    ): Flow<List<MemoEntity>> {
+        val built = buildMemoPageQuery(
+            accountKey = accountKey,
+            filter = filter,
+            sortField = sortField,
+            descending = descending,
+            limit = pageSize,
+            offset = offset,
+        )
+        return memoDao.observeRawList(built.toRoomRawQuery())
+    }
+
+    override fun observeMemoCount(
+        accountKey: String,
+        filter: MemoListFilter,
+    ): Flow<Int> {
+        val built = buildMemoCountQuery(accountKey, filter)
+        return memoDao.observeRawCount(built.toRoomRawQuery())
+    }
+
+    override suspend fun searchMemos(accountKey: String, query: String): List<MemoEntity> {
+        val plan = buildSearchPlan(query)
+        if (!plan.hasConstraints) {
+            return filterAndSortMemos(
+                getAllForAccount(accountKey),
+                MemoListFilter(),
+                MemoSortField.CREATE_TIME,
+                true,
+            )
+        }
+        val candidates = when {
+            plan.ftsQuery != null -> memoDao.searchFts(accountKey, plan.ftsQuery)
+            plan.shortLikePatterns.isNotEmpty() -> memoDao.searchLike(accountKey, plan.shortLikePatterns.first())
+            else -> emptyList()
+        }
+        return candidates
+            .filter { entity ->
+                memoMatchesSearchQuery(entity.content, decodeTagList(entity.tagsJson), query)
+            }
+            .sortedWith(memoDisplayComparator)
+    }
+
     override fun observeLastSyncedAt(accountKey: String): Flow<Long?> =
         memoDao.observeSyncMetadata(accountKey).map { it?.lastSyncedAtEpochMs }
 
@@ -136,8 +247,7 @@ class RoomMemoLocalStore(
         changedAtMs: Long,
     ): MemoEntity? {
         val current = memoDao.getByName(accountKey, name) ?: return null
-        val updated = current.copy(
-            content = content,
+        val updated = current.withUpdatedContent(content).copy(
             updateTimeEpochMs = changedAtMs,
             syncStatus = SYNC_STATUS_PENDING,
         )
@@ -219,14 +329,17 @@ class RoomMemoLocalStore(
         protectedNames: () -> Set<String>,
     ) {
         database.withWriteTransaction {
-            val existingNames = memoDao.getNamesForAccount(accountKey).toSet()
+            val existingByName = memoDao.getAllForAccount(accountKey).associateBy { it.name }
+            val existingNames = existingByName.keys
             val pendingNames = pendingOpDao.getTargetMemoNames(accountKey).toSet() + protectedNames()
             val incoming = (normal + archived).map { memo ->
                 memo.copy(accountKey = accountKey, syncStatus = SYNC_STATUS_SYNCED)
             }
-            val plan = planFullSync(existingNames, incoming, pendingNames)
+            val plan = planFullSync(existingNames, incoming, pendingNames, existingByName)
             if (plan.upserts.isNotEmpty()) {
-                memoDao.upsertAll(plan.upserts)
+                val changedExistingNames = plan.upserts
+                    .mapNotNull { memo -> memo.name.takeIf { it in existingNames } }
+                memoDao.upsertSyncChanges(accountKey, plan.upserts, changedExistingNames)
             }
             if (plan.deleteNames.isNotEmpty()) {
                 plan.deleteNames.chunked(DELETE_BATCH_SIZE).forEach { batch ->
@@ -256,4 +369,177 @@ class RoomMemoLocalStore(
         const val OP_DELETE = "DELETE"
         const val DELETE_BATCH_SIZE = 500
     }
+}
+
+
+data class BuiltSqlQuery(
+    val sql: String,
+    val args: List<Any>,
+) {
+    fun toRoomRawQuery(): RoomRawQuery = RoomRawQuery(sql) { statement ->
+        bindSqlArgs(statement, args)
+    }
+}
+
+private fun bindSqlArgs(statement: SQLiteStatement, args: List<Any>) {
+    args.forEachIndexed { index, value ->
+        val bindIndex = index + 1
+        when (value) {
+            null -> statement.bindNull(bindIndex)
+            is Long -> statement.bindLong(bindIndex, value)
+            is Int -> statement.bindLong(bindIndex, value.toLong())
+            is Boolean -> statement.bindLong(bindIndex, if (value) 1L else 0L)
+            else -> statement.bindText(bindIndex, value.toString())
+        }
+    }
+}
+
+fun buildMemoPageQuery(
+    accountKey: String,
+    filter: MemoListFilter,
+    sortField: MemoSortField,
+    descending: Boolean,
+    limit: Int,
+    offset: Int,
+): BuiltSqlQuery {
+    val (where, args) = buildMemoWhere(accountKey, filter)
+    val timeExpr = when (sortField) {
+        MemoSortField.UPDATE_TIME -> "m.updateTimeEpochMs"
+        MemoSortField.CREATE_TIME ->
+            "CASE WHEN m.displayTimeEpochMs > 0 THEN m.displayTimeEpochMs ELSE m.createTimeEpochMs END"
+    }
+    val direction = if (descending) "DESC" else "ASC"
+    val sql = "SELECT m.* FROM memos m WHERE $where " +
+        "ORDER BY m.pinned DESC, $timeExpr $direction, m.name DESC LIMIT ? OFFSET ?"
+    return BuiltSqlQuery(sql, args + listOf(limit.toLong(), offset.toLong()))
+}
+
+fun buildMemoCountQuery(accountKey: String, filter: MemoListFilter): BuiltSqlQuery {
+    val (where, args) = buildMemoWhere(accountKey, filter)
+    return BuiltSqlQuery("SELECT COUNT(*) FROM memos m WHERE $where", args)
+}
+
+private fun buildMemoWhere(accountKey: String, filter: MemoListFilter): Pair<String, List<Any>> {
+    val clauses = mutableListOf<String>()
+    val args = mutableListOf<Any>()
+    clauses += "m.accountKey = ?"
+    args += accountKey
+    when (filter.view) {
+        MemoViewPreset.ALL -> clauses += "m.state != 'ARCHIVED'"
+        MemoViewPreset.ARCHIVED -> clauses += "m.state = 'ARCHIVED'"
+        MemoViewPreset.PINNED -> {
+            clauses += "m.state != 'ARCHIVED'"
+            clauses += "m.pinned = 1"
+        }
+        MemoViewPreset.TASKS -> {
+            clauses += "m.state != 'ARCHIVED'"
+            clauses += "m.hasUncheckedTasks = 1"
+        }
+        MemoViewPreset.ATTACHMENTS -> {
+            clauses += "m.state != 'ARCHIVED'"
+            clauses += "m.attachmentsJson != '[]' AND m.attachmentsJson != ''"
+        }
+    }
+    val tag = filter.tag.trim().trimStart('#').trim('/')
+    if (tag.isNotEmpty()) {
+        // instr() is a literal, case-sensitive match (unlike SQLite LIKE which folds ASCII case
+        // and treats %/_ as wildcards), matching desktop tag filtering semantics.
+        clauses += "(instr(m.tagsJson, ?) > 0 OR instr(m.tagsJson, ?) > 0)"
+        args += "\"$tag\""
+        args += "\"$tag/"
+    }
+    if (filter.date.isNotBlank()) {
+        val date = try {
+            java.time.LocalDate.parse(filter.date.trim())
+        } catch (_: Exception) {
+            null
+        }
+        if (date != null) {
+            val (start, end) = com.brycewg.rememos.domain.model.localDayRangeEpochMs(
+                date,
+                java.time.ZoneId.systemDefault(),
+            )
+            clauses += "(CASE WHEN m.displayTimeEpochMs > 0 THEN m.displayTimeEpochMs ELSE m.createTimeEpochMs END) >= ?"
+            clauses += "(CASE WHEN m.displayTimeEpochMs > 0 THEN m.displayTimeEpochMs ELSE m.createTimeEpochMs END) < ?"
+            args += start
+            args += end
+        }
+    }
+    return clauses.joinToString(" AND ") to args
+}
+
+
+private fun decodeTagList(tagsJson: String): List<String> {
+    if (tagsJson.isBlank()) return emptyList()
+    return try {
+        com.brycewg.rememos.data.remote.memos.memosJson.decodeFromString(
+            ListSerializer(String.serializer()),
+            tagsJson,
+        )
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private val memoDisplayComparator = compareByDescending<MemoEntity> { it.pinned }
+    .thenByDescending { if (it.displayTimeEpochMs > 0) it.displayTimeEpochMs else it.createTimeEpochMs }
+    .thenByDescending { it.name }
+
+fun filterAndSortMemos(
+    memos: List<MemoEntity>,
+    filter: MemoListFilter,
+    sortField: MemoSortField,
+    descending: Boolean,
+): List<MemoEntity> {
+    val zone = java.time.ZoneId.systemDefault()
+    val tag = filter.tag.trim().trimStart('#').trim('/')
+    val date = filter.date.trim().takeIf { it.isNotBlank() }
+    val filtered = memos.filter { memo ->
+        when (filter.view) {
+            MemoViewPreset.ARCHIVED -> {
+                if (!memo.state.equals("ARCHIVED", ignoreCase = true)) return@filter false
+            }
+            else -> {
+                if (memo.state.equals("ARCHIVED", ignoreCase = true)) return@filter false
+                when (filter.view) {
+                    MemoViewPreset.PINNED -> if (!memo.pinned) return@filter false
+                    MemoViewPreset.TASKS -> if (!memo.hasUncheckedTasks) return@filter false
+                    MemoViewPreset.ATTACHMENTS -> {
+                        val json = memo.attachmentsJson.trim()
+                        if (json.isEmpty() || json == "[]") return@filter false
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        if (tag.isNotEmpty()) {
+            val tags = com.brycewg.rememos.domain.model.extractTags(
+                decodeTagList(memo.tagsJson),
+                memo.content,
+            )
+            if (!com.brycewg.rememos.domain.model.memoMatchesTag(tags, tag)) return@filter false
+        }
+        if (date != null) {
+            val key = com.brycewg.rememos.domain.model.memoDateKey(
+                memo.displayTimeEpochMs,
+                memo.createTimeEpochMs,
+                zone,
+            )
+            if (key != date) return@filter false
+        }
+        true
+    }
+    val timeSelector: (MemoEntity) -> Long = when (sortField) {
+        MemoSortField.UPDATE_TIME -> { memo ->
+            if (memo.updateTimeEpochMs > 0) memo.updateTimeEpochMs else memo.displayTimeEpochMs
+        }
+        MemoSortField.CREATE_TIME -> { memo ->
+            if (memo.displayTimeEpochMs > 0) memo.displayTimeEpochMs else memo.createTimeEpochMs
+        }
+    }
+    val comparator = compareByDescending<MemoEntity> { it.pinned }
+    val timeComparator = compareBy<MemoEntity> { timeSelector(it) }
+        .let { if (descending) it.reversed() else it }
+        .thenByDescending { it.name }
+    return filtered.sortedWith(comparator.then(timeComparator))
 }

@@ -11,6 +11,7 @@ import com.brycewg.rememos.data.local.prefs.SecureVault
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.remote.memos.MemosResult
 import com.brycewg.rememos.domain.model.AccountInfo
+import com.brycewg.rememos.domain.model.MemoSortField
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -24,6 +25,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -545,5 +547,17 @@ class AccountRepositoryTest {
         second.restore()
         assertEquals(2, clearCalls)
         assertEquals(false, preferences.isLocalDataCleanupPending())
+    }
+
+    @Test
+    fun memoSortPreferencePersistsAndReadsBack() = runBlocking {
+        val dataStore = FakeDataStore()
+        val preferences = AppPreferences(dataStore)
+        preferences.setMemoSort(MemoSortField.UPDATE_TIME, descending = false)
+        val loaded = preferences.preferences.first()
+        assertEquals(MemoSortField.UPDATE_TIME, loaded.memoSortField)
+        assertEquals(false, loaded.memoSortDescending)
+        assertEquals("update_time", dataStore.snapshot()[AppPreferences.KEY_MEMO_SORT_FIELD])
+        assertEquals(false, dataStore.snapshot()[AppPreferences.KEY_MEMO_SORT_DESCENDING])
     }
 }

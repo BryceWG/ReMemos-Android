@@ -18,6 +18,7 @@ import com.brycewg.rememos.data.remote.memos.MemosVisibility
 import com.brycewg.rememos.data.repository.AttachmentUploadEvent
 import com.brycewg.rememos.data.repository.AttachmentUploadProgress
 import com.brycewg.rememos.data.repository.AttachmentUploadService
+import com.brycewg.rememos.data.repository.decodeAttachments
 import com.brycewg.rememos.data.repository.DraftAttachment
 import com.brycewg.rememos.data.repository.DraftAttachmentStatus
 import com.brycewg.rememos.data.repository.EditorDraft
@@ -546,13 +547,16 @@ class EditorViewModel(
                 ).withDerivedDirty()
             }
             if (attachment.uploaded && !storedOutcomeUnknown) {
-                clientProvider()?.let { client ->
-                    mutationService.submitCleanupOrphanAttachments(
-                        accountKey = accountKey,
-                        memoKey = "$draftKey:${attachment.id}",
-                        attachments = listOf(attachment),
-                        client = client,
-                    )
+                val serverAttached = serverAttachedAttachmentNames()
+                if (attachment.attachment?.name?.trim().orEmpty() !in serverAttached) {
+                    clientProvider()?.let { client ->
+                        mutationService.submitCleanupOrphanAttachments(
+                            accountKey = accountKey,
+                            memoKey = "$draftKey:${attachment.id}",
+                            attachments = listOf(attachment),
+                            client = client,
+                        )
+                    }
                 }
             }
             scheduleAutosave()
@@ -770,17 +774,44 @@ class EditorViewModel(
             val outcomeUnknown = stored?.outcomeUnknown ?: false
             val attachments = stored?.attachments ?: current.attachments
             if (!outcomeUnknown) {
+                val serverAttached = serverAttachedAttachmentNames()
+                val orphanCandidates = attachments.filterNot { item ->
+                    item.attachment?.name?.trim().orEmpty() in serverAttached
+                }
                 clientProvider()?.let { client ->
                     mutationService.submitCleanupOrphanAttachments(
                         accountKey = accountKey,
                         memoKey = draftKey,
-                        attachments = attachments,
+                        attachments = orphanCandidates,
                         client = client,
                     )
                 }
             }
             _state.update { it.copy(shouldExit = true) }
         }
+    }
+
+    /**
+     * Attachment names already present on the latest server version of this note. The conflict
+     * save path GETs and finalizes the latest server memo; a previous attachment PATCH may also
+     * have applied despite an unknown response. Never delete those server-attached files while
+     * cleaning draft uploads.
+     */
+    private suspend fun serverAttachedAttachmentNames(): Set<String> {
+        val names = mutableSetOf<String>()
+        _state.value.conflict?.let { latest ->
+            names += decodeAttachments(latest.attachmentsJson).map { it.name.trim() }
+        }
+        if (targetMemoName != null) {
+            val localLatest = withContext(Dispatchers.IO) {
+                runCatching { localStore.getMemo(accountKey, targetMemoName) }.getOrNull()
+            }
+            localLatest?.let { memo ->
+                names += decodeAttachments(memo.attachmentsJson).map { it.name.trim() }
+            }
+        }
+        names.remove("")
+        return names
     }
 
     private fun EditorUiState.withDerivedDirty(): EditorUiState = copy(

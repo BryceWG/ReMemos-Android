@@ -21,6 +21,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
+import com.brycewg.rememos.data.local.MemoLocalStore
+import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.LogoutResult
 import com.brycewg.rememos.domain.model.AccountInfo
@@ -62,11 +64,14 @@ fun AppShell(
     onMonetEnabledChange: (Boolean) -> Unit,
     account: AccountInfo,
     notesViewModel: NotesViewModel,
+    memoLocalStore: MemoLocalStore,
+    clientProvider: () -> MemosApiClient?,
     drafts: EditorDraftRepository,
     onLogout: suspend () -> LogoutResult,
     onOpenDetail: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
     onNewMemo: () -> Unit,
+    onOpenSearch: () -> Unit,
     pendingMessage: String? = null,
     onPendingMessageShown: () -> Unit = {},
 ) {
@@ -132,13 +137,28 @@ fun AppShell(
                     when (destinations[index]) {
                         ShellDestination.Notes -> NotesPage(
                             viewModel = notesViewModel,
+                            accountUsername = account.displayName.ifBlank { account.username },
                             onOpenDetail = onOpenDetail,
                             onOpenEditor = onOpenEditor,
                             onNewMemo = onNewMemo,
+                            onOpenSearch = onOpenSearch,
                             contentPadding = pageContentPadding,
                         )
-                        ShellDestination.Calendar -> CalendarPage(contentPadding = pageContentPadding)
-                        ShellDestination.Attachments -> AttachmentsPage(contentPadding = pageContentPadding)
+                        ShellDestination.Calendar -> CalendarPage(
+                            account = account,
+                            localStore = memoLocalStore,
+                            notesViewModel = notesViewModel,
+                            onOpenDetail = onOpenDetail,
+                            onOpenEditor = onOpenEditor,
+                            contentPadding = pageContentPadding,
+                        )
+                        ShellDestination.Attachments -> AttachmentsPage(
+                            account = account,
+                            localStore = memoLocalStore,
+                            clientProvider = clientProvider,
+                            onOpenDetail = onOpenDetail,
+                            contentPadding = pageContentPadding,
+                        )
                         ShellDestination.Settings -> SettingsPage(
                             themePreferences = themePreferences,
                             onThemeModeChange = onThemeModeChange,

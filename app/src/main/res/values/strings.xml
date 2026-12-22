@@ -117,6 +117,8 @@
     <string name="editor_discard_cancel">继续编辑</string>
     <string name="editor_discard_confirm">放弃</string>
 
+    <string name="search_title">搜索</string>
+
     <string name="calendar_title">日历</string>
     <string name="calendar_placeholder">日历页面占位</string>
 

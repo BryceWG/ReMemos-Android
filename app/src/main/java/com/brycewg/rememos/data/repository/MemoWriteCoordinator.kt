@@ -90,6 +90,33 @@ class MemoWriteCoordinator(
         return job
     }
 
+    /**
+     * Launches an application-scoped composite operation (such as a batch) under the same
+     * session gate and active-job tracking as single-memo writes.
+     */
+    fun launchTracked(
+        onFailure: (Throwable) -> Unit = {},
+        block: suspend () -> Unit,
+    ): Job? {
+        synchronized(lock) {
+            if (!writesEnabled) return null
+            val job = scope.launch {
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    runCatching { onFailure(t) }
+                }
+            }
+            activeJobs += job
+            job.invokeOnCompletion {
+                synchronized(lock) { activeJobs.remove(job) }
+            }
+            return job
+        }
+    }
+
     suspend fun <T> runExclusive(
         accountKey: String,
         memoName: String,

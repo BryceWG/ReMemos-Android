@@ -224,4 +224,120 @@ class ReMemosMigrationTest {
         assertNotNull(newDraft?.newMemoId)
         assertEquals(true, newDraft?.outcomeUnknown)
     }
+
+    private fun createVersion3Database() {
+        val file = context.getDatabasePath(databaseName)
+        file.parentFile?.mkdirs()
+        val db = SQLiteDatabase.openOrCreateDatabase(file, null)
+        try {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `memos` (`accountKey` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                    "`creator` TEXT NOT NULL, `uid` TEXT NOT NULL, `state` TEXT NOT NULL, " +
+                    "`content` TEXT NOT NULL, `visibility` TEXT NOT NULL, `pinned` INTEGER NOT NULL, " +
+                    "`tagsJson` TEXT NOT NULL, `attachmentsJson` TEXT NOT NULL, " +
+                    "`createTimeEpochMs` INTEGER NOT NULL, `updateTimeEpochMs` INTEGER NOT NULL, " +
+                    "`displayTimeEpochMs` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`accountKey`, `name`))",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_memos_accountKey_state_pinned_displayTimeEpochMs` " +
+                    "ON `memos` (`accountKey`, `state`, `pinned`, `displayTimeEpochMs`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `pending_ops` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`accountKey` TEXT NOT NULL, `targetMemoName` TEXT NOT NULL, `opType` TEXT NOT NULL, " +
+                    "`payloadJson` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, " +
+                    "`retryCount` INTEGER NOT NULL, `lastError` TEXT)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_pending_ops_accountKey_targetMemoName` " +
+                    "ON `pending_ops` (`accountKey`, `targetMemoName`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `sync_metadata` (`accountKey` TEXT NOT NULL, " +
+                    "`lastSyncedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`accountKey`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `drafts` (`accountKey` TEXT NOT NULL, `draftKey` TEXT NOT NULL, " +
+                    "`targetMemoName` TEXT, `content` TEXT NOT NULL, `visibility` TEXT NOT NULL, " +
+                    "`attachmentsJson` TEXT NOT NULL, `baseUpdateTimeEpochMs` INTEGER NOT NULL, " +
+                    "`updatedAtMs` INTEGER NOT NULL, `newMemoId` TEXT, " +
+                    "`outcomeUnknown` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`accountKey`, `draftKey`))",
+            )
+            db.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            db.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) " +
+                    "VALUES(42, '9cf788c0b0b306e7cfabbbb172f53384')",
+            )
+            db.execSQL(
+                "INSERT INTO `memos` (`accountKey`,`name`,`creator`,`uid`,`state`,`content`," +
+                    "`visibility`,`pinned`,`tagsJson`,`attachmentsJson`,`createTimeEpochMs`," +
+                    "`updateTimeEpochMs`,`displayTimeEpochMs`,`syncStatus`) VALUES(" +
+                    "'https://memos.example.com|users/1','memos/v3','users/1','v3','NORMAL'," +
+                    "'上海交通大学 task 任务清单 - [ ] 待办','PRIVATE',0,'[\"工作/项目\"]','[]',1,1,1,'SYNCED')",
+            )
+            db.execSQL(
+                "INSERT INTO `memos` (`accountKey`,`name`,`creator`,`uid`,`state`,`content`," +
+                    "`visibility`,`pinned`,`tagsJson`,`attachmentsJson`,`createTimeEpochMs`," +
+                    "`updateTimeEpochMs`,`displayTimeEpochMs`,`syncStatus`) VALUES(" +
+                    "'https://memos.example.com|users/1','memos/v3-literal','users/1','v3-literal','NORMAL'," +
+                    "'bracket [ ] in prose only','PRIVATE',0,'[]','[]',2,2,2,'SYNCED')",
+            )
+            db.version = 3
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun migratesVersion3ToVersion4BackfillsFtsAndTaskFlagWithoutLosingRows() = runBlocking {
+        createVersion3Database()
+        database = Room.databaseBuilder(
+            context,
+            ReMemosDatabase::class.java,
+            databaseName,
+        )
+            .setDriver(BundledSQLiteDriver())
+            .addMigrations(*rememosDatabaseMigrations())
+            .build()
+
+        val accountKey = "https://memos.example.com|users/1"
+        val store = RoomMemoLocalStore(database)
+        val legacy = store.getMemo(accountKey, "memos/v3")
+        assertNotNull(legacy)
+        assertEquals("上海交通大学 task 任务清单 - [ ] 待办", legacy?.content)
+        assertEquals(true, legacy?.hasUncheckedTasks)
+        // Migration backfill is deliberately broad; sync comparison must correct it next pull.
+        val literal = store.getMemo(accountKey, "memos/v3-literal")
+        assertEquals("bracket [ ] in prose only", literal?.content)
+        assertEquals(true, literal?.hasUncheckedTasks)
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = listOf(
+                legacy!!.copy(hasUncheckedTasks = true),
+                literal!!.copy(hasUncheckedTasks = false),
+            ),
+            archived = emptyList(),
+            syncedAtEpochMs = 2L,
+        )
+        assertEquals(false, store.getMemo(accountKey, "memos/v3-literal")?.hasUncheckedTasks)
+        assertEquals(true, store.getMemo(accountKey, "memos/v3")?.hasUncheckedTasks)
+
+        // Backfilled rows are searchable through the trigram index and short-word LIKE fallback.
+        assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "交通").map { it.name })
+        assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "待办").map { it.name })
+        assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "上海交通大学").map { it.name })
+        assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "#工作/项目").map { it.name })
+        assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "#工作").map { it.name })
+        assertEquals(
+            listOf("memos/v3"),
+            store.searchMemos(accountKey, "TASK").map { it.name },
+        )
+
+        // Writers maintain both the table and the index after migration.
+        store.setOptimisticContent(accountKey, "memos/v3", "更新后的内容 图书馆", 9L)
+        assertTrue(store.searchMemos(accountKey, "上海交通大学").isEmpty())
+        assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "图书馆").map { it.name })
+        assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "图书").map { it.name })
+    }
 }

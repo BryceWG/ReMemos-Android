@@ -27,4 +27,5 @@ data class MemoEntity(
     val updateTimeEpochMs: Long,
     val displayTimeEpochMs: Long,
     val syncStatus: String,
+    val hasUncheckedTasks: Boolean = false,
 )
