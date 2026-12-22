@@ -13,6 +13,7 @@ import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AiConfigPublic
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.domain.model.MemoSortField
+import com.brycewg.rememos.domain.model.PolishPreset
 import com.brycewg.rememos.domain.model.defaultPolishPresets
 import com.brycewg.rememos.domain.model.normalizePolishPresets
 import kotlinx.coroutines.CancellationException
@@ -42,6 +43,7 @@ data class UserPreferences(
     val codeFontFamily: String = "",
     val preserveLineBreaks: Boolean = true,
     val collapseHeightDp: Int = DEFAULT_COLLAPSE_HEIGHT_DP,
+    val pageSize: Int = DEFAULT_PAGE_SIZE,
     val defaultVisibility: String = "PRIVATE",
     val composerPreview: Boolean = false,
     val autoCheckUpdate: Boolean = true,
@@ -65,6 +67,8 @@ const val DEFAULT_UI_FONT_SIZE = 13
 const val DEFAULT_EDITOR_FONT_SIZE = 14
 const val DEFAULT_NOTE_FONT_SIZE = 14
 const val DEFAULT_COLLAPSE_HEIGHT_DP = 360
+const val DEFAULT_PAGE_SIZE = 30
+val ALLOWED_PAGE_SIZES = listOf(20, 30, 50, 100)
 const val MIN_UI_FONT_SIZE = 11
 const val MAX_UI_FONT_SIZE = 18
 const val MIN_EDITOR_FONT_SIZE = 12
@@ -157,6 +161,7 @@ class AppPreferences(
         preserveLineBreaks: Boolean,
         collapseHeightDp: Int,
         composerPreview: Boolean,
+        pageSize: Int? = null,
     ) {
         val visibility = normalizeVisibility(defaultVisibility)
         dataStore.edit { prefs ->
@@ -164,6 +169,13 @@ class AppPreferences(
             prefs[KEY_PRESERVE_LINE_BREAKS] = preserveLineBreaks
             prefs[KEY_COLLAPSE_HEIGHT] = normalizeCollapseHeight(collapseHeightDp)
             prefs[KEY_COMPOSER_PREVIEW] = composerPreview
+            if (pageSize != null) prefs[KEY_PAGE_SIZE] = normalizePageSize(pageSize)
+        }
+    }
+
+    suspend fun setPageSize(pageSize: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_PAGE_SIZE] = normalizePageSize(pageSize)
         }
     }
 
@@ -172,6 +184,17 @@ class AppPreferences(
         dataStore.edit { prefs ->
             prefs[KEY_AUTO_CHECK_UPDATE] = autoCheck
             if (trimmed.isEmpty()) prefs.remove(KEY_UPDATE_CHECK_URL) else prefs[KEY_UPDATE_CHECK_URL] = trimmed
+        }
+    }
+
+    /** Updates only the persisted polish presets; AI key ciphertexts are untouched. */
+    suspend fun setAiPolishPresets(polishPresets: List<PolishPreset>) {
+        val normalized = normalizePolishPresets(polishPresets)
+        dataStore.edit { prefs ->
+            val current = parseAiPublic(prefs[KEY_AI_PUBLIC])
+            prefs[KEY_AI_PUBLIC] = preferencesJson.encodeToString(
+                current.copy(polishPresets = normalized),
+            )
         }
     }
 
@@ -312,6 +335,7 @@ class AppPreferences(
             codeFontFamily = this[KEY_CODE_FONT_FAMILY]?.trim().orEmpty(),
             preserveLineBreaks = this[KEY_PRESERVE_LINE_BREAKS] ?: true,
             collapseHeightDp = normalizeCollapseHeight(this[KEY_COLLAPSE_HEIGHT] ?: DEFAULT_COLLAPSE_HEIGHT_DP),
+            pageSize = normalizePageSize(this[KEY_PAGE_SIZE] ?: DEFAULT_PAGE_SIZE),
             defaultVisibility = normalizeVisibility(this[KEY_DEFAULT_VISIBILITY].orEmpty()),
             composerPreview = this[KEY_COMPOSER_PREVIEW] ?: false,
             autoCheckUpdate = this[KEY_AUTO_CHECK_UPDATE] ?: true,
@@ -369,6 +393,7 @@ class AppPreferences(
         val KEY_CODE_FONT_FAMILY = stringPreferencesKey("code_font_family")
         val KEY_PRESERVE_LINE_BREAKS = booleanPreferencesKey("preserve_line_breaks")
         val KEY_COLLAPSE_HEIGHT = intPreferencesKey("collapse_height_dp")
+        val KEY_PAGE_SIZE = intPreferencesKey("page_size")
         val KEY_DEFAULT_VISIBILITY = stringPreferencesKey("default_visibility")
         val KEY_COMPOSER_PREVIEW = booleanPreferencesKey("composer_preview")
         val KEY_AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
@@ -392,3 +417,6 @@ fun normalizeVisibility(raw: String): String {
     val value = raw.trim().uppercase()
     return if (value in setOf("PRIVATE", "PROTECTED", "PUBLIC")) value else "PRIVATE"
 }
+
+fun normalizePageSize(value: Int): Int =
+    if (value in ALLOWED_PAGE_SIZES) value else DEFAULT_PAGE_SIZE

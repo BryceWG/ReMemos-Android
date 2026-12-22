@@ -61,6 +61,15 @@ private val aiJson = Json {
     explicitNulls = false
 }
 
+/** Parses JSON without ever leaking raw response content through exception messages. */
+private fun parseAiJsonOrThrow(raw: String): JsonElement = try {
+    aiJson.parseToJsonElement(raw)
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    throw AiException("解析响应 JSON 失败")
+}
+
 /** OpenAI-compatible AI client. Kept strictly separate from the Memos HTTP client/token. */
 class AiClient(
     baseUrl: String,
@@ -78,18 +87,12 @@ class AiClient(
 
     suspend fun listModels(): List<String> {
         val raw = doJson(HttpMethod.Get, "/models", null)
-        val root = try {
-            aiJson.parseToJsonElement(raw)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            throw AiException("解析响应 JSON 失败")
-        }
+        val root = parseAiJsonOrThrow(raw)
         val data = (root as? JsonObject)?.get("data") as? JsonArray ?: return emptyList()
         val seen = LinkedHashSet<String>()
         for (element in data) {
             val obj = element as? JsonObject ?: continue
-            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             if (id.isNotEmpty()) seen += id
         }
         return seen.sorted()
@@ -147,7 +150,7 @@ class AiClient(
             if (temperature >= 0) put("temperature", JsonPrimitive(temperature))
         }
         val raw = doJson(HttpMethod.Post, "/chat/completions", payload.toString())
-        return parseChatContent(aiJson.parseToJsonElement(raw))
+        return parseChatContent(parseAiJsonOrThrow(raw))
     }
 
     suspend fun embed(model: String, inputs: List<String>): List<List<Float>> {
@@ -160,13 +163,7 @@ class AiClient(
             put("input", JsonArray(inputs.map { JsonPrimitive(it) }))
         }
         val raw = doJson(HttpMethod.Post, "/embeddings", payload.toString())
-        val root = try {
-            aiJson.parseToJsonElement(raw)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            throw AiException("解析响应 JSON 失败")
-        }
+        val root = parseAiJsonOrThrow(raw)
         return parseEmbeddings(root, inputs.size)
     }
 
@@ -308,7 +305,7 @@ class AiClient(
             put("temperature", JsonPrimitive(0.1))
         }
         val raw = doJson(HttpMethod.Post, "/chat/completions", payload.toString())
-        return parseChatContent(aiJson.parseToJsonElement(raw))
+        return parseChatContent(parseAiJsonOrThrow(raw))
     }
 
     private suspend fun doJson(method: HttpMethod, path: String, bodyText: String?): String {
@@ -430,7 +427,7 @@ fun parseChatContent(root: JsonElement): String {
                 val text = content.joinToString("") { part ->
                     when (part) {
                         is JsonPrimitive -> part.contentOrNull.orEmpty()
-                        is JsonObject -> part["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        is JsonObject -> (part["text"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                         else -> ""
                     }
                 }
@@ -451,10 +448,10 @@ fun parseEmbeddings(root: JsonElement, expectedCount: Int): List<List<Float>> {
     val out = MutableList(expectedCount) { emptyList<Float>() }
     data.forEachIndexed { position, element ->
         val item = element as? JsonObject ?: return@forEachIndexed
-        val declared = item["index"]?.jsonPrimitive?.intOrNull ?: position
+        val declared = (item["index"] as? JsonPrimitive)?.intOrNull ?: position
         val idx = if (declared in 0 until expectedCount) declared else position
         val vector = (item["embedding"] as? JsonArray)
-            ?.mapNotNull { it.jsonPrimitive.floatOrNull }
+            ?.mapNotNull { (it as? JsonPrimitive)?.floatOrNull }
             .orEmpty()
         if (idx in out.indices) out[idx] = vector
     }
@@ -470,8 +467,8 @@ fun extractApiError(raw: String, apiKey: String): String {
     try {
         val obj = aiJson.parseToJsonElement(raw) as? JsonObject
         if (obj != null) {
-            val nested = (obj["error"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
-            val top = obj["message"]?.jsonPrimitive?.contentOrNull
+            val nested = ((obj["error"] as? JsonObject)?.get("message") as? JsonPrimitive)?.contentOrNull
+            val top = (obj["message"] as? JsonPrimitive)?.contentOrNull
             val message = (nested ?: top)?.trim().orEmpty()
             if (message.isNotEmpty()) return sanitizeError(message, apiKey).take(200)
         }

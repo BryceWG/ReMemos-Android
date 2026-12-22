@@ -82,8 +82,7 @@ val appModule = module {
         EmbeddingManager(
             localStore = get(),
             store = get(),
-            preferences = get(),
-            aiConfigRepository = get(),
+            configProvider = { get<AiConfigRepository>().current() },
             clientProvider = { get<AccountRepository>().currentClient() },
         )
     }

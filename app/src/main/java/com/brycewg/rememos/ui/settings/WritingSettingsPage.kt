@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.brycewg.rememos.R
+import com.brycewg.rememos.data.local.prefs.ALLOWED_PAGE_SIZES
 import com.brycewg.rememos.data.local.prefs.DEFAULT_COLLAPSE_HEIGHT_DP
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import com.brycewg.rememos.ui.services.ReMemosServices
@@ -39,6 +40,7 @@ fun WritingSettingsPage(onBack: () -> Unit) {
         preserve: Boolean = prefs.preserveLineBreaks,
         collapse: Int = prefs.collapseHeightDp,
         preview: Boolean = prefs.composerPreview,
+        pageSize: Int? = null,
     ) {
         scope.launch {
             services.appPreferences.setWritingPreferences(
@@ -46,6 +48,7 @@ fun WritingSettingsPage(onBack: () -> Unit) {
                 preserveLineBreaks = preserve,
                 collapseHeightDp = collapse,
                 composerPreview = preview,
+                pageSize = pageSize,
             )
         }
     }
@@ -140,6 +143,24 @@ fun WritingSettingsPage(onBack: () -> Unit) {
                                 label = "480dp",
                                 selected = prefs.collapseHeightDp == 480,
                                 onClick = { save(collapse = 480) },
+                            )
+                        }
+                    }
+                }
+            }
+            item(key = "writing-page-size") {
+                SettingsSectionTitle("每页加载笔记条数")
+                SettingsCard {
+                    SettingsHint("时间线每页加载 ${prefs.pageSize} 条笔记，向下滚动时继续加载下一页。")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (size in ALLOWED_PAGE_SIZES) {
+                            SettingsActionPill(
+                                label = "$size 条",
+                                selected = prefs.pageSize == size,
+                                onClick = { save(pageSize = size) },
                             )
                         }
                     }

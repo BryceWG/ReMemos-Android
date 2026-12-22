@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -41,6 +42,8 @@ import com.brycewg.rememos.domain.model.defaultPolishPresets
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.net.URI
+import java.util.Locale
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
@@ -58,6 +61,7 @@ fun AiSettingsPage(
 ) {
     val services = LocalReMemosServices.current
     val config by services.aiConfigRepository.config.collectAsStateWithLifecycle()
+    val keyStatus by services.aiConfigRepository.keyStatus.collectAsStateWithLifecycle()
     val embedState by services.embeddingManager.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -77,17 +81,42 @@ fun AiSettingsPage(
     var presetNameInput by remember { mutableStateOf("") }
     var presetPromptInput by remember { mutableStateOf("") }
 
-    // Plaintext keys are held only in this screen's memory and never saved to SavedState.
-    var chatProvider by remember(config) { mutableStateOf(config.chat.provider) }
-    var chatBaseUrl by remember(config) { mutableStateOf(config.chat.baseUrl) }
-    var chatApiKey by remember(config) { mutableStateOf(config.chat.apiKey) }
-    var chatModel by remember(config) { mutableStateOf(config.chat.model) }
-    var embedProvider by remember(config) { mutableStateOf(config.embedding.provider) }
-    var embedBaseUrl by remember(config) { mutableStateOf(config.embedding.baseUrl) }
-    var embedApiKey by remember(config) { mutableStateOf(config.embedding.apiKey) }
-    var embedModel by remember(config) { mutableStateOf(config.embedding.model) }
-    var embedReuse by remember(config) { mutableStateOf(config.embedReuseChatKey) }
-    var embedImages by remember(config) { mutableStateOf(config.embedImages) }
+    // Form state is local to this screen and deliberately not keyed on config: saving presets
+    // or other settings must not reset unsaved URL/key edits. Plaintext keys are never SavedState.
+    var chatProvider by remember { mutableStateOf(config.chat.provider) }
+    var chatBaseUrl by remember { mutableStateOf(config.chat.baseUrl) }
+    var chatApiKey by remember { mutableStateOf(config.chat.apiKey) }
+    var chatModel by remember { mutableStateOf(config.chat.model) }
+    var embedProvider by remember { mutableStateOf(config.embedding.provider) }
+    var embedBaseUrl by remember { mutableStateOf(config.embedding.baseUrl) }
+    var embedApiKey by remember { mutableStateOf(config.embedding.apiKey) }
+    var embedModel by remember { mutableStateOf(config.embedding.model) }
+    var embedReuse by remember { mutableStateOf(config.embedReuseChatKey) }
+    var embedImages by remember { mutableStateOf(config.embedImages) }
+    var chatOrigin by remember { mutableStateOf(originKey(config.chat.baseUrl)) }
+    var embedOrigin by remember { mutableStateOf(originKey(config.embedding.baseUrl)) }
+    var chatKeyHint by remember { mutableStateOf("") }
+    var embedKeyHint by remember { mutableStateOf("") }
+
+    fun updateChatBaseUrl(next: String) {
+        val newOrigin = originKey(next)
+        if (newOrigin != null && chatOrigin != null && newOrigin != chatOrigin && chatApiKey.isNotBlank()) {
+            chatApiKey = ""
+            chatKeyHint = "接口地址来源已变化，请重新填写该服务商的 API Key"
+        }
+        if (newOrigin != null) chatOrigin = newOrigin
+        chatBaseUrl = next
+    }
+
+    fun updateEmbedBaseUrl(next: String) {
+        val newOrigin = originKey(next)
+        if (newOrigin != null && embedOrigin != null && newOrigin != embedOrigin && embedApiKey.isNotBlank()) {
+            embedApiKey = ""
+            embedKeyHint = "接口地址来源已变化，请重新填写该服务商的 API Key"
+        }
+        if (newOrigin != null) embedOrigin = newOrigin
+        embedBaseUrl = next
+    }
 
     DisposableEffect(Unit) {
         val window = (view.context as? Activity)?.window
@@ -141,7 +170,14 @@ fun AiSettingsPage(
             item(key = "ai-chat") {
                 SettingsSectionTitle("对话模型（OpenAI 兼容接口）")
                 SettingsCard {
-                    SettingsHint("用于 AI 标签建议、Markdown 排版优化、多风格润色与可选图片描述。API Key 经 Android Keystore 加密存储，本页已禁用截屏。")
+                    SettingsHint("用于 AI 标签建议、Markdown 排版优化、多风格润色与可选图片描述。使用 AI 功能时，笔记内容会发送给你填写的服务商；配置 Embedding 后会自动发送新增和修改的笔记。API Key 经 Android Keystore 加密存储，本页已禁用截屏。")
+                    if (keyStatus.chatKeyDecryptFailed) {
+                        Text(
+                            text = "已保存的 API Key 无法解密（系统密钥库可能已重置），请重新填写；未填写时保存会保留原密文。",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.error,
+                        )
+                    }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -152,24 +188,42 @@ fun AiSettingsPage(
                                 label = preset.name,
                                 selected = chatProvider == preset.id,
                                 onClick = {
-                                    chatProvider = preset.id
                                     val base = aiPresetBaseUrl(preset.id)
-                                    if (base.isNotEmpty()) chatBaseUrl = base
+                                    chatProvider = preset.id
+                                    if (base.isNotEmpty()) {
+                                        val newOrigin = originKey(base)
+                                        if (newOrigin != chatOrigin && chatApiKey.isNotBlank()) {
+                                            chatApiKey = ""
+                                            chatKeyHint = "接口地址来源已变化，请重新填写该服务商的 API Key"
+                                        }
+                                        if (newOrigin != null) chatOrigin = newOrigin
+                                        chatBaseUrl = base
+                                    }
                                 },
                             )
                         }
                     }
                     SettingsTextField(
                         value = chatBaseUrl,
-                        onValueChange = { chatBaseUrl = it },
+                        onValueChange = { updateChatBaseUrl(it) },
                         label = "API Base URL（例如 https://api.openai.com/v1）",
                     )
                     SettingsSecretField(
                         value = chatApiKey,
-                        onValueChange = { chatApiKey = it },
+                        onValueChange = {
+                            chatApiKey = it
+                            if (it.isNotBlank()) chatKeyHint = ""
+                        },
                         label = "API Key",
                         visible = showChatKey,
                     )
+                    if (chatKeyHint.isNotBlank()) {
+                        Text(
+                            text = chatKeyHint,
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.error,
+                        )
+                    }
                     TextButton(
                         text = if (showChatKey) "隐藏 Key" else "显示 Key",
                         onClick = { showChatKey = !showChatKey },
@@ -225,7 +279,14 @@ fun AiSettingsPage(
             item(key = "ai-embedding") {
                 SettingsSectionTitle("Embedding 向量模型与语义搜索")
                 SettingsCard {
-                    SettingsHint("使用 OpenAI /embeddings 接口，不发送 dimensions 参数，自动适配服务端返回维度。")
+                    SettingsHint("使用 OpenAI /embeddings 接口，不发送 dimensions 参数，自动适配服务端返回维度。配置后会自动将新增和修改的笔记内容发送给你填写的 Embedding 服务商。")
+                    if (keyStatus.embeddingKeyDecryptFailed) {
+                        Text(
+                            text = "已保存的 Embedding API Key 无法解密（系统密钥库可能已重置），请重新填写；未填写时保存会保留原密文。",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.error,
+                        )
+                    }
                     SwitchPreference(
                         title = "复用对话模型的接口地址与 API Key",
                         summary = "关闭后可为 Embedding 单独指定供应商与密钥",
@@ -243,26 +304,44 @@ fun AiSettingsPage(
                                 selected = embedProvider == preset.id,
                                 enabled = !embedReuse,
                                 onClick = {
-                                    embedProvider = preset.id
                                     val base = aiPresetBaseUrl(preset.id)
-                                    if (base.isNotEmpty()) embedBaseUrl = base
+                                    embedProvider = preset.id
+                                    if (base.isNotEmpty()) {
+                                        val newOrigin = originKey(base)
+                                        if (newOrigin != embedOrigin && embedApiKey.isNotBlank()) {
+                                            embedApiKey = ""
+                                            embedKeyHint = "接口地址来源已变化，请重新填写该服务商的 API Key"
+                                        }
+                                        if (newOrigin != null) embedOrigin = newOrigin
+                                        embedBaseUrl = base
+                                    }
                                 },
                             )
                         }
                     }
                     SettingsTextField(
                         value = embedBaseUrl,
-                        onValueChange = { embedBaseUrl = it },
+                        onValueChange = { updateEmbedBaseUrl(it) },
                         label = "Embedding API Base URL",
                         enabled = !embedReuse,
                     )
                     SettingsSecretField(
                         value = embedApiKey,
-                        onValueChange = { embedApiKey = it },
+                        onValueChange = {
+                            embedApiKey = it
+                            if (it.isNotBlank()) embedKeyHint = ""
+                        },
                         label = "Embedding API Key",
                         visible = showEmbedKey,
                         enabled = !embedReuse,
                     )
+                    if (embedKeyHint.isNotBlank()) {
+                        Text(
+                            text = embedKeyHint,
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.error,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(
                             text = if (showEmbedKey) "隐藏 Key" else "显示 Key",
@@ -316,14 +395,19 @@ fun AiSettingsPage(
                     }
                     SwitchPreference(
                         title = "嵌入附件图片内容（可选）",
-                        summary = "开启后嵌入笔记会附加图片描述（需对话模型支持视觉，否则回退为文件名）",
+                        summary = "开启后会下载图片并发送给支持视觉的对话模型生成描述；不支持时回退为文件名",
                         checked = embedImages,
                         onCheckedChange = { embedImages = it },
                     )
                     TextButton(
                         text = "保存 AI 配置",
                         onClick = {
-                            scope.launch { buildAndSave(showMessage = true) }
+                            scope.launch {
+                                if (buildAndSave(showMessage = true)) {
+                                    services.embeddingManager.refreshStats(accountKey)
+                                    services.embeddingManager.scheduleAuto(accountKey)
+                                }
+                            }
                         },
                     )
                 }
@@ -624,6 +708,8 @@ private fun SettingsTextField(
     multiline: Boolean = false,
 ) {
     val state = rememberTextFieldState(value)
+    val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
     LaunchedEffect(value) {
         if (state.text.toString() != value) {
             state.edit {
@@ -634,7 +720,7 @@ private fun SettingsTextField(
     }
     LaunchedEffect(state) {
         snapshotFlow { state.text.toString() }.collectLatest { text ->
-            if (text != value) onValueChange(text)
+            if (text != latestValue) latestOnValueChange(text)
         }
     }
     TextField(
@@ -677,3 +763,21 @@ private fun SettingsSecretField(
 
 @Suppress("unused")
 private fun unusedAiRef(repo: AiConfigRepository, preset: AiProviderPreset) = Unit
+
+
+private fun originKey(raw: String): String? {
+    val uri = try {
+        URI(raw.trim())
+    } catch (_: Exception) {
+        return null
+    }
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+    if (scheme != "http" && scheme != "https") return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    val port = when {
+        uri.port != -1 -> uri.port
+        scheme == "https" -> 443
+        else -> 80
+    }
+    return "$scheme://$host:$port"
+}

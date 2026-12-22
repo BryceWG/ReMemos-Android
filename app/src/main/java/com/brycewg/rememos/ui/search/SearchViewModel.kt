@@ -8,6 +8,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.brycewg.rememos.data.embedding.EmbeddingManager
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.TagCount
@@ -32,11 +33,18 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 
+enum class SearchMode {
+    KEYWORD,
+    SEMANTIC,
+}
+
 @Immutable
 data class SearchUiState(
     val query: String = "",
+    val mode: SearchMode = SearchMode.KEYWORD,
     val results: List<MemoUiModel> = emptyList(),
     val isSearching: Boolean = false,
+    val semanticError: String? = null,
     val tagSuggestions: List<TagCount> = emptyList(),
 )
 
@@ -44,11 +52,19 @@ data class SearchUiState(
 class SearchViewModel(
     private val account: AccountInfo,
     private val localStore: MemoLocalStore,
+    private val embeddingManager: EmbeddingManager? = null,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     private val accountKey = account.accountKey()
     private val _query = MutableStateFlow(savedStateHandle.get<String>(KEY_QUERY).orEmpty())
     val query: StateFlow<String> = _query.asStateFlow()
+    private val _mode = MutableStateFlow(
+        if (savedStateHandle.get<String>(KEY_MODE) == SearchMode.SEMANTIC.name) {
+            SearchMode.SEMANTIC
+        } else {
+            SearchMode.KEYWORD
+        },
+    )
 
     private val rawResults = _query
         .debounce(120L)
@@ -79,13 +95,64 @@ class SearchViewModel(
         }
         .flowOn(Dispatchers.Default)
 
-    private val initialMerge = combine(_query, rawResults, tagSuggestionsFlow) { q, resultPair, tags ->
-        SearchUiState(
-            query = q,
-            results = resultPair.first,
-            isSearching = resultPair.second,
-            tagSuggestions = tags,
-        )
+    private data class SemanticUi(
+        val results: List<MemoUiModel> = emptyList(),
+        val isSearching: Boolean = false,
+        val error: String? = null,
+    )
+
+    private val semanticResults = combine(_query, _mode) { q, mode -> q to mode }
+        .debounce(350L)
+        .flatMapLatest { (rawQuery, mode) ->
+            val trimmed = rawQuery.trim()
+            val manager = embeddingManager
+            if (mode != SearchMode.SEMANTIC || trimmed.isEmpty() || manager == null) {
+                flow { emit(SemanticUi()) }
+            } else {
+                flow {
+                    emit(SemanticUi(isSearching = true))
+                    val result = manager.search(accountKey, trimmed)
+                    if (!result.error.isNullOrBlank()) {
+                        emit(SemanticUi(error = result.error))
+                    } else {
+                        val mapped = result.hits.mapNotNull { hit ->
+                            localStore.getMemo(accountKey, hit.memoName)?.let { entity ->
+                                entity.toUiModel(account.serverUrl, account.userResource())
+                            }
+                        }
+                        emit(SemanticUi(results = mapped))
+                    }
+                }
+            }
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val initialMerge = combine(
+        _query,
+        _mode,
+        rawResults,
+        semanticResults,
+        tagSuggestionsFlow,
+    ) { q, mode, keyword, semantic, tags ->
+        if (mode == SearchMode.SEMANTIC) {
+            SearchUiState(
+                query = q,
+                mode = mode,
+                results = semantic.results,
+                isSearching = semantic.isSearching,
+                semanticError = semantic.error,
+                tagSuggestions = tags,
+            )
+        } else {
+            SearchUiState(
+                query = q,
+                mode = mode,
+                results = keyword.first,
+                isSearching = keyword.second,
+                semanticError = null,
+                tagSuggestions = tags,
+            )
+        }
     }
 
     private val mergedState = initialMerge.stateIn(
@@ -98,6 +165,11 @@ class SearchViewModel(
     fun onQueryChange(value: String) {
         _query.value = value
         savedStateHandle[KEY_QUERY] = value
+    }
+
+    fun setMode(mode: SearchMode) {
+        _mode.value = mode
+        savedStateHandle[KEY_MODE] = mode.name
     }
 
     fun clearQuery() = onQueryChange("")
@@ -121,15 +193,18 @@ class SearchViewModel(
 
     companion object {
         private const val KEY_QUERY = "search_query"
+        private const val KEY_MODE = "search_mode"
 
         fun factory(
             account: AccountInfo,
             localStore: MemoLocalStore,
+            embeddingManager: EmbeddingManager? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SearchViewModel(
                     account = account,
                     localStore = localStore,
+                    embeddingManager = embeddingManager,
                     savedStateHandle = createSavedStateHandle(),
                 )
             }

@@ -1,6 +1,7 @@
 package com.brycewg.rememos.ui.editor
 
 import android.net.Uri
+import com.brycewg.rememos.data.ai.AiClient
 import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.attachments.DraftLocalFile
 import com.brycewg.rememos.data.local.MemoEntity
@@ -16,6 +17,9 @@ import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoWriteCoordinator
 import com.brycewg.rememos.data.repository.MutationTestStore
 import com.brycewg.rememos.data.repository.NEW_DRAFT_KEY
+import com.brycewg.rememos.domain.model.AiConfig
+import com.brycewg.rememos.domain.model.AiProviderConfig
+import com.brycewg.rememos.domain.model.PolishPreset
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -143,6 +147,10 @@ class EditorViewModelTest {
         files: DraftAttachmentFiles,
         client: MemosApiClient,
         targetMemoName: String? = null,
+        aiConfigProvider: () -> AiConfig = { AiConfig() },
+        aiClientFactory: (String, String) -> AiClient = { _, _ ->
+            error("AI client should not be created in this test")
+        },
     ): EditorViewModel {
         val coordinator = MemoWriteCoordinator(store)
         val mutationService = MemoMutationService(coordinator, drafts, files)
@@ -158,7 +166,49 @@ class EditorViewModelTest {
             mutationService = mutationService,
             uploadService = uploadService,
             clientProvider = { client },
+            aiConfigProvider = aiConfigProvider,
+            aiClientFactory = aiClientFactory,
         )
+    }
+
+    private fun testAiConfig(): AiConfig = AiConfig(
+        chat = AiProviderConfig(
+            provider = "custom",
+            baseUrl = "https://ai.example.com/v1",
+            apiKey = "sk-test-secret",
+            model = "chat-model",
+        ),
+        embedding = AiProviderConfig(
+            provider = "custom",
+            baseUrl = "https://embed.example.com/v1",
+            apiKey = "sk-embed-secret",
+            model = "embed-model",
+        ),
+        embedReuseChatKey = false,
+    )
+
+    private fun aiClientFactory(
+        aiRequests: MutableList<String>,
+        handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
+    ): (String, String) -> AiClient = { baseUrl, apiKey ->
+        val engine = MockEngine { request ->
+            aiRequests += request.url.toString()
+            handler(request)
+        }
+        val http = HttpClient(engine) {
+            expectSuccess = false
+            followRedirects = false
+            install(HttpTimeout) { requestTimeoutMillis = 5_000 }
+        }
+        AiClient(baseUrl, apiKey, http)
+    }
+
+    private fun chatResponse(content: String): String {
+        val escaped = content
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+        return """{"choices":[{"message":{"role":"assistant","content":"$escaped"}}]}"""
     }
 
     private suspend fun waitUntil(timeoutMs: Long = 3_000, condition: suspend () -> Boolean) {
@@ -808,5 +858,263 @@ class EditorViewModelTest {
         Thread.sleep(100)
         assertTrue(requests.none { it.method == HttpMethod.Delete })
         assertTrue(drafts.getDraft(accountKey, name)?.attachments?.isEmpty() ?: true)
+    }
+
+    @Test
+    fun aiFormatOnlyUpdatesDraftAndSupportsUndo() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val memoRequests = mutableListOf<HttpRequestData>()
+        val client = client(memoRequests) { error("editor must not submit AI output") }
+        val aiRequests = mutableListOf<String>()
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(aiRequests) {
+                json(chatResponse("## 排版结果"))
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("原始内容")
+        vm.requestAiOptimizeFormat()
+        waitUntil { vm.state.value.content == "## 排版结果" }
+        assertEquals(1, aiRequests.size)
+        assertEquals("https://ai.example.com/v1/chat/completions", aiRequests.single())
+        assertTrue(memoRequests.isEmpty())
+        assertFalse(vm.state.value.aiBusy)
+        assertEquals("排版", vm.state.value.aiUndo?.actionLabel)
+
+        vm.undoAiFormat()
+        assertEquals("原始内容", vm.state.value.content)
+        assertNull(vm.state.value.aiUndo)
+        assertTrue(memoRequests.isEmpty())
+    }
+
+    @Test
+    fun aiTextChangedWhileWaitingRequiresDecisionAndUndoRestoresLatestDraft() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val memoRequests = mutableListOf<HttpRequestData>()
+        val client = client(memoRequests) { error("no memo request expected") }
+        val gate = CompletableDeferred<Unit>()
+        val aiRequests = mutableListOf<String>()
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(aiRequests) {
+                gate.await()
+                json(chatResponse("AI 结果"))
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("原文")
+        vm.requestAiPolish(PolishPreset("p1", "简洁", "更简洁"))
+        waitUntil { vm.state.value.aiBusy }
+        vm.onContentChanged("用户等待时的新内容")
+        gate.complete(Unit)
+        waitUntil { vm.state.value.aiPendingDecision != null }
+        assertEquals("用户等待时的新内容", vm.state.value.content)
+        assertEquals("原文", vm.state.value.aiPendingDecision?.original)
+
+        vm.resolveAiDecision(true)
+        assertEquals("AI 结果", vm.state.value.content)
+        assertNull(vm.state.value.aiPendingDecision)
+        vm.undoAiFormat()
+        assertEquals("用户等待时的新内容", vm.state.value.content)
+        assertEquals(1, aiRequests.size)
+        assertTrue(memoRequests.isEmpty())
+    }
+
+    @Test
+    fun aiKeepCurrentDecisionPreservesContentWhenChangedWhileWaiting() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val memoRequests = mutableListOf<HttpRequestData>()
+        val client = client(memoRequests) { error("no memo request expected") }
+        val gate = CompletableDeferred<Unit>()
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(mutableListOf()) {
+                gate.await()
+                json(chatResponse("AI 结果"))
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("原文")
+        vm.requestAiOptimizeFormat()
+        waitUntil { vm.state.value.aiBusy }
+        vm.onContentChanged("保留我")
+        gate.complete(Unit)
+        waitUntil { vm.state.value.aiPendingDecision != null }
+        vm.resolveAiDecision(false)
+        assertEquals("保留我", vm.state.value.content)
+        assertNull(vm.state.value.aiPendingDecision)
+        assertNull(vm.state.value.aiUndo)
+        assertTrue(memoRequests.isEmpty())
+    }
+
+    @Test
+    fun aiCancelAndLeavingPageIgnoreLateResult() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val memoRequests = mutableListOf<HttpRequestData>()
+        val client = client(memoRequests) { error("no memo request expected") }
+        val cancelGate = CompletableDeferred<Unit>()
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(mutableListOf()) {
+                cancelGate.await()
+                json(chatResponse("不应写回"))
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("原文")
+        vm.requestAiOptimizeFormat()
+        waitUntil { vm.state.value.aiBusy }
+        vm.cancelAiRequest()
+        assertFalse(vm.state.value.aiBusy)
+        assertEquals("原文", vm.state.value.content)
+        cancelGate.complete(Unit)
+        Thread.sleep(80)
+        assertEquals("原文", vm.state.value.content)
+        assertNull(vm.state.value.aiPendingDecision)
+
+        val store2 = MutationTestStore(listOf(memo(content = "base")))
+        val leaveGate = CompletableDeferred<Unit>()
+        val leaveVm = createViewModel(
+            store = store2,
+            drafts = drafts,
+            files = files,
+            client = client,
+            targetMemoName = name,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(mutableListOf()) {
+                leaveGate.await()
+                json(chatResponse("离开后返回"))
+            },
+        )
+        waitUntil { !leaveVm.state.value.loading }
+        leaveVm.requestAiOptimizeFormat()
+        waitUntil { leaveVm.state.value.aiBusy }
+        leaveVm.onBackRequested()
+        waitUntil { leaveVm.state.value.shouldExit }
+        leaveGate.complete(Unit)
+        Thread.sleep(80)
+        assertEquals("base", leaveVm.state.value.content)
+        assertFalse(leaveVm.state.value.aiBusy)
+        assertNull(leaveVm.state.value.aiPendingDecision)
+        assertTrue(memoRequests.isEmpty())
+    }
+
+    @Test
+    fun aiEmptyResultKeepsOriginalAndUnconfiguredMakesNoRequest() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val memoRequests = mutableListOf<HttpRequestData>()
+        val client = client(memoRequests) { error("no memo request expected") }
+        val aiRequests = mutableListOf<String>()
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(aiRequests) {
+                json(chatResponse("   "))
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        val messages = mutableListOf<String>()
+        val collector = launch(Dispatchers.Unconfined) { vm.messages.collect { messages += it } }
+        val unconfiguredMessages = mutableListOf<String>()
+        var unconfiguredCollector: kotlinx.coroutines.Job? = null
+        try {
+            vm.onContentChanged("原文")
+            vm.requestAiOptimizeFormat()
+            waitUntil { messages.any { it.contains("AI 排版失败") } }
+            assertEquals("原文", vm.state.value.content)
+            assertFalse(vm.state.value.aiBusy)
+            assertEquals(1, aiRequests.size)
+
+            val unconfiguredRequests = mutableListOf<String>()
+            val unconfiguredVm = createViewModel(
+                store = MutationTestStore(),
+                drafts = EditorDraftRepository(FakeDraftDao()),
+                files = FakeAttachmentFiles(),
+                client = client,
+                aiConfigProvider = { AiConfig() },
+                aiClientFactory = aiClientFactory(unconfiguredRequests) {
+                    error("unconfigured AI must not issue requests")
+                },
+            )
+            unconfiguredCollector = launch(Dispatchers.Unconfined) {
+                unconfiguredVm.messages.collect { unconfiguredMessages += it }
+            }
+            waitUntil { !unconfiguredVm.state.value.loading }
+            unconfiguredVm.onContentChanged("内容")
+            unconfiguredVm.requestAiOptimizeFormat()
+            waitUntil { unconfiguredMessages.any { it.contains("配置对话模型") } }
+            assertTrue(unconfiguredRequests.isEmpty())
+            assertEquals("内容", unconfiguredVm.state.value.content)
+        } finally {
+            collector.cancel()
+            unconfiguredCollector?.cancel()
+        }
+    }
+
+    @Test
+    fun aiTagSuggestionsLetUserChooseAndAppendWithoutDuplicateTags() = runBlocking {
+        val existing = memo(content = "旧笔记 #工作", updateTime = baseMs)
+            .copy(tagsJson = "[\"工作\"]")
+        val store = MutationTestStore(listOf(existing))
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val memoRequests = mutableListOf<HttpRequestData>()
+        val client = client(memoRequests) { error("no memo request expected") }
+        val aiRequests = mutableListOf<String>()
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(aiRequests) {
+                json(chatResponse("""["#工作", "新标签"]"""))
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("今天学习新知识")
+        vm.requestAiTagSuggestions()
+        waitUntil { vm.state.value.aiTagSuggestions.size == 2 && !vm.state.value.aiTagLoading }
+        assertTrue(vm.state.value.aiTagOpen)
+        assertEquals(setOf("工作"), vm.state.value.aiTagSelected)
+        vm.toggleAiTag("新标签")
+        assertEquals(setOf("工作", "新标签"), vm.state.value.aiTagSelected)
+        vm.applySelectedAiTags()
+        assertFalse(vm.state.value.aiTagOpen)
+        assertTrue(vm.state.value.content.startsWith("今天学习新知识"))
+        assertTrue(vm.state.value.content.contains("#工作"))
+        assertTrue(vm.state.value.content.contains("#新标签"))
+        assertTrue(memoRequests.isEmpty())
+        assertEquals(1, aiRequests.size)
     }
 }

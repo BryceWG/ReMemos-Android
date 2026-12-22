@@ -13,6 +13,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,6 +66,7 @@ import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.NEW_DRAFT_KEY
 import com.brycewg.rememos.domain.model.TextEditResult
+import com.brycewg.rememos.domain.model.PolishPreset
 import com.brycewg.rememos.domain.model.activeTagQuery
 import com.brycewg.rememos.domain.model.applyBoldEdit
 import com.brycewg.rememos.domain.model.applyCodeBlockEdit
@@ -75,6 +78,7 @@ import com.brycewg.rememos.ui.markdown.MarkdownContent
 import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
 import com.brycewg.rememos.ui.notes.formatFileSize
 import com.brycewg.rememos.ui.notes.visibilityLabel
+import com.brycewg.rememos.ui.services.LocalReMemosServices
 import com.brycewg.rememos.ui.theme.LocalReMemosTypography
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -97,6 +101,7 @@ import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditorPage(
     accountKey: String,
@@ -113,6 +118,7 @@ fun EditorPage(
     defaultPreview: Boolean = false,
     onBack: () -> Unit,
 ) {
+    val services = LocalReMemosServices.current
     val viewModel: EditorViewModel = viewModel(
         key = "editor-$accountKey-${name ?: NEW_DRAFT_KEY}",
         factory = EditorViewModel.factory(
@@ -127,13 +133,16 @@ fun EditorPage(
             uploadService = uploadService,
             clientProvider = clientProvider,
             defaultVisibility = defaultVisibility,
+            aiConfigProvider = { services.aiConfigRepository.current() },
         ),
     )
+    val aiConfig by services.aiConfigRepository.config.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val textState = remember(viewModel) { TextFieldState() }
     val snackbarHostState = remember { SnackbarHostState() }
     var previewMode by rememberSaveable(viewModel) { mutableStateOf(defaultPreview) }
     var showVisibilityDialog by rememberSaveable(viewModel) { mutableStateOf(false) }
+    var showPolishDialog by rememberSaveable(viewModel) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = remember(context) {
@@ -195,7 +204,11 @@ fun EditorPage(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    BackHandler(enabled = !showVisibilityDialog && state.conflict == null && !state.showDiscardDialog) {
+    BackHandler(
+        enabled = !showVisibilityDialog && !showPolishDialog &&
+            state.conflict == null && !state.showDiscardDialog &&
+            !state.aiTagOpen && state.aiPendingDecision == null,
+    ) {
         viewModel.onBackRequested()
     }
 
@@ -203,6 +216,15 @@ fun EditorPage(
         textState.edit {
             replace(0, length, result.text)
             selection = TextRange(result.selectionStart, result.selectionEnd)
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.applyTextEvents.collect { text ->
+            textState.edit {
+                replace(0, length, text)
+                selection = TextRange(text.length)
+            }
         }
     }
 
@@ -462,6 +484,41 @@ fun EditorPage(
                             },
                         )
                         EditorToolbarButton(
+                            label = "AI 标签",
+                            enabled = inputEnabled && !state.aiBusy && !state.aiTagLoading,
+                            onClick = { viewModel.requestAiTagSuggestions() },
+                        )
+                        EditorToolbarButton(
+                            label = "AI 排版",
+                            enabled = inputEnabled && !state.aiBusy && !state.aiTagLoading,
+                            onClick = { viewModel.requestAiOptimizeFormat() },
+                        )
+                        EditorToolbarButton(
+                            label = "AI 润色",
+                            enabled = inputEnabled && !state.aiBusy && !state.aiTagLoading,
+                            onClick = { showPolishDialog = true },
+                        )
+                        if (state.aiBusy) {
+                            Text(
+                                text = "${state.aiActionLabel}中...",
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.primary,
+                            )
+                            EditorToolbarButton(
+                                label = "取消",
+                                enabled = true,
+                                onClick = { viewModel.cancelAiRequest() },
+                            )
+                        }
+                        val undo = state.aiUndo
+                        if (undo != null && !state.aiBusy) {
+                            EditorToolbarButton(
+                                label = "撤销${undo.actionLabel}",
+                                enabled = inputEnabled,
+                                onClick = { viewModel.undoAiFormat() },
+                            )
+                        }
+                        EditorToolbarButton(
                             label = "${stringResource(R.string.editor_toolbar_visibility)} · ${
                                 visibilityLabel(state.visibility)
                             }",
@@ -565,6 +622,157 @@ fun EditorPage(
             TextButton(
                 text = stringResource(R.string.editor_discard_cancel),
                 onClick = viewModel::dismissDiscardDialog,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    OverlayDialog(
+        show = showPolishDialog,
+        title = "AI 润色",
+        summary = "选择润色预设风格；只会改写编辑器草稿，不会自动保存或提交。",
+        onDismissRequest = { showPolishDialog = false },
+        renderInRootScaffold = false,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            val presets = aiConfig.effectivePolishPresets()
+            for (preset in presets) {
+                TextButton(
+                    text = preset.name,
+                    onClick = {
+                        showPolishDialog = false
+                        viewModel.requestAiPolish(preset)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            TextButton(
+                text = "取消",
+                onClick = { showPolishDialog = false },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    OverlayDialog(
+        show = state.aiTagOpen,
+        title = "AI 标签建议",
+        summary = "已参考你的现有标签体系生成建议，点击勾选需要插入的标签：",
+        onDismissRequest = viewModel::closeAiTagModal,
+        renderInRootScaffold = false,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            when {
+                state.aiTagLoading -> {
+                    Text(
+                        text = "正在分析笔记并生成标签建议...",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                !state.aiTagError.isNullOrBlank() -> {
+                    Text(
+                        text = state.aiTagError.orEmpty(),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.error,
+                    )
+                }
+                state.aiTagSuggestions.isNotEmpty() -> {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (suggestion in state.aiTagSuggestions) {
+                            val checked = suggestion.tag in state.aiTagSelected
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (checked) {
+                                            MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MiuixTheme.colorScheme.surfaceContainer
+                                        },
+                                    )
+                                    .clickable { viewModel.toggleAiTag(suggestion.tag) }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = "${if (checked) "✓" else "○"} #${suggestion.tag} · ${
+                                        if (suggestion.existing) "已有" else "新"
+                                    }",
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = if (checked) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    text = "重新生成",
+                    enabled = !state.aiTagLoading,
+                    onClick = { viewModel.requestAiTagSuggestions() },
+                )
+                TextButton(
+                    text = "取消",
+                    onClick = viewModel::closeAiTagModal,
+                )
+                TextButton(
+                    text = "插入选中标签 (${state.aiTagSelected.size})",
+                    enabled = !state.aiTagLoading && state.aiTagSuggestions.isNotEmpty(),
+                    onClick = viewModel::applySelectedAiTags,
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+        }
+    }
+
+    val aiDecision = state.aiPendingDecision
+    OverlayDialog(
+        show = aiDecision != null,
+        title = "正文在等待期间已修改",
+        summary = "AI 已返回${aiDecision?.actionLabel ?: ""}结果，但你在等待期间改动了正文。请选择应用 AI 结果或保留当前内容。",
+        onDismissRequest = { viewModel.resolveAiDecision(false) },
+        renderInRootScaffold = false,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (aiDecision != null) {
+                Text(
+                    text = aiDecision.result,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(
+                text = "应用 AI 结果",
+                onClick = { viewModel.resolveAiDecision(true) },
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(
+                text = "保留当前内容",
+                onClick = { viewModel.resolveAiDecision(false) },
                 modifier = Modifier.fillMaxWidth(),
             )
         }

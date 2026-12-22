@@ -1,5 +1,7 @@
 package com.brycewg.rememos.ui.notes
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,6 +61,9 @@ import com.brycewg.rememos.data.repository.SyncFailure
 import com.brycewg.rememos.data.repository.SyncFailureKind
 import com.brycewg.rememos.domain.model.MemoViewPreset
 import com.brycewg.rememos.domain.model.formatMemoDate
+import com.brycewg.rememos.data.update.DEFAULT_RELEASES_URL
+import com.brycewg.rememos.data.update.normalizeVersion
+import com.brycewg.rememos.ui.services.LocalReMemosServices
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -115,6 +120,8 @@ fun NotesPage(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val services = LocalReMemosServices.current
+    val updateState by services.updateManager.state.collectAsStateWithLifecycle()
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var lightboxMemoName by rememberSaveable { mutableStateOf<String?>(null) }
     var lightboxIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -313,6 +320,57 @@ fun NotesPage(
                             (if (uiState.batchMode) 150.dp else 84.dp),
                     ),
                 ) {
+                    val availableUpdate = updateState.available
+                    if (availableUpdate != null && !uiState.isArchivedView && !uiState.batchMode) {
+                        item(key = "notes-update-banner") {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                                    .padding(bottom = 8.dp),
+                                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "发现新版本 v${normalizeVersion(availableUpdate.version)}",
+                                            style = MiuixTheme.textStyles.body2,
+                                            color = MiuixTheme.colorScheme.primary,
+                                        )
+                                        if (availableUpdate.notes.isNotBlank()) {
+                                            Text(
+                                                text = availableUpdate.notes,
+                                                style = MiuixTheme.textStyles.footnote1,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        text = "前往下载",
+                                        onClick = {
+                                            val target = availableUpdate.downloadUrl
+                                                .trim()
+                                                .takeIf { it.startsWith("https://", ignoreCase = true) }
+                                                ?: DEFAULT_RELEASES_URL
+                                            try {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(target)),
+                                                )
+                                            } catch (_: Exception) {
+                                                // Ignore missing browser.
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (activeFilter.hasActiveFilter || uiState.batchMode) {
                         item(key = "notes-filter-bar") {
                             ActiveFilterBar(

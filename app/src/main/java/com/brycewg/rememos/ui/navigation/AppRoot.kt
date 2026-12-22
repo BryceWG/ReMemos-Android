@@ -235,6 +235,7 @@ fun AppRoot(
                     accountKey = account.accountKey(),
                     name = route.name,
                     baseUrl = account.serverUrl,
+                    authorName = account.displayName.ifBlank { "@${account.username}" },
                     currentUserResource = account.userResource(),
                     localStore = memoLocalStore,
                     taskToggleService = taskToggleService,

@@ -79,15 +79,13 @@ fun SettingsLazyColumn(
     modifier: Modifier = Modifier,
     content: LazyListScope.() -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     LazyColumn(
         state = listState,
         modifier = modifier
             .fillMaxSize()
             .scrollEndHaptic()
-            .overScrollVertical()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+            .overScrollVertical(),
         overscrollEffect = null,
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding() + 8.dp,

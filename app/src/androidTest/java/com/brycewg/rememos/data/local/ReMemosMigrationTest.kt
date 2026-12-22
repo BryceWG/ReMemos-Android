@@ -340,4 +340,124 @@ class ReMemosMigrationTest {
         assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "图书馆").map { it.name })
         assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "图书").map { it.name })
     }
+
+    private fun createVersion4Database() {
+        val file = context.getDatabasePath(databaseName)
+        file.parentFile?.mkdirs()
+        val conn = BundledSQLiteDriver().open(file.absolutePath)
+        try {
+            fun exec(sql: String) {
+                val statement = conn.prepare(sql)
+                try {
+                    statement.step()
+                } finally {
+                    statement.close()
+                }
+            }
+            exec(
+                "CREATE TABLE IF NOT EXISTS `memos` (`accountKey` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                    "`creator` TEXT NOT NULL, `uid` TEXT NOT NULL, `state` TEXT NOT NULL, " +
+                    "`content` TEXT NOT NULL, `visibility` TEXT NOT NULL, `pinned` INTEGER NOT NULL, " +
+                    "`tagsJson` TEXT NOT NULL, `attachmentsJson` TEXT NOT NULL, " +
+                    "`createTimeEpochMs` INTEGER NOT NULL, `updateTimeEpochMs` INTEGER NOT NULL, " +
+                    "`displayTimeEpochMs` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, " +
+                    "`hasUncheckedTasks` INTEGER NOT NULL, PRIMARY KEY(`accountKey`, `name`))",
+            )
+            exec(
+                "CREATE INDEX IF NOT EXISTS `index_memos_accountKey_state_pinned_displayTimeEpochMs` " +
+                    "ON `memos` (`accountKey`, `state`, `pinned`, `displayTimeEpochMs`)",
+            )
+            exec(
+                "CREATE TABLE IF NOT EXISTS `pending_ops` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`accountKey` TEXT NOT NULL, `targetMemoName` TEXT NOT NULL, `opType` TEXT NOT NULL, " +
+                    "`payloadJson` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, " +
+                    "`retryCount` INTEGER NOT NULL, `lastError` TEXT)",
+            )
+            exec(
+                "CREATE INDEX IF NOT EXISTS `index_pending_ops_accountKey_targetMemoName` " +
+                    "ON `pending_ops` (`accountKey`, `targetMemoName`)",
+            )
+            exec(
+                "CREATE TABLE IF NOT EXISTS `sync_metadata` (`accountKey` TEXT NOT NULL, " +
+                    "`lastSyncedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`accountKey`))",
+            )
+            exec(
+                "CREATE TABLE IF NOT EXISTS `drafts` (`accountKey` TEXT NOT NULL, `draftKey` TEXT NOT NULL, " +
+                    "`targetMemoName` TEXT, `content` TEXT NOT NULL, `visibility` TEXT NOT NULL, " +
+                    "`attachmentsJson` TEXT NOT NULL, `baseUpdateTimeEpochMs` INTEGER NOT NULL, " +
+                    "`updatedAtMs` INTEGER NOT NULL, `newMemoId` TEXT, " +
+                    "`outcomeUnknown` INTEGER NOT NULL, PRIMARY KEY(`accountKey`, `draftKey`))",
+            )
+            exec(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS `memos_fts` USING FTS5(" +
+                    "`accountKey`, `name`, `content`, `tagsJson`, tokenize=`trigram`)",
+            )
+            exec("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            exec(
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) " +
+                    "VALUES(42, '75949dbb361988b61e8fa771ee1909ec')",
+            )
+            val accountKey = "https://memos.example.com|users/1"
+            exec(
+                "INSERT INTO `memos` (`accountKey`,`name`,`creator`,`uid`,`state`,`content`," +
+                    "`visibility`,`pinned`,`tagsJson`,`attachmentsJson`,`createTimeEpochMs`," +
+                    "`updateTimeEpochMs`,`displayTimeEpochMs`,`syncStatus`,`hasUncheckedTasks`) VALUES(" +
+                    "'$accountKey','memos/v4','users/1','v4','NORMAL','v4 内容 [ ] 待办','PRIVATE',0," +
+                    "'[\"工作\"]','[]',1,1,1,'SYNCED',1)",
+            )
+            exec(
+                "INSERT INTO `memos_fts` (`accountKey`,`name`,`content`,`tagsJson`) VALUES(" +
+                    "'$accountKey','memos/v4','v4 内容 [ ] 待办','[\"工作\"]')",
+            )
+            exec(
+                "INSERT INTO `drafts` (`accountKey`,`draftKey`,`targetMemoName`,`content`,`visibility`," +
+                    "`attachmentsJson`,`baseUpdateTimeEpochMs`,`updatedAtMs`,`newMemoId`,`outcomeUnknown`) VALUES(" +
+                    "'$accountKey','memos/v4','memos/v4','draft before v5','PRIVATE','[]',1,2,NULL,0)",
+            )
+            exec("PRAGMA user_version = 4")
+        } finally {
+            conn.close()
+        }
+    }
+
+    @Test
+    fun migratesVersion4ToVersion5AddingVectorTableWithoutLosingMemosDraftsOrSearch() = runBlocking {
+        createVersion4Database()
+        database = Room.databaseBuilder(
+            context,
+            ReMemosDatabase::class.java,
+            databaseName,
+        )
+            .setDriver(BundledSQLiteDriver())
+            .addMigrations(*rememosDatabaseMigrations())
+            .build()
+
+        val accountKey = "https://memos.example.com|users/1"
+        val store = RoomMemoLocalStore(database)
+        val memo = store.getMemo(accountKey, "memos/v4")
+        assertNotNull(memo)
+        assertEquals("v4 内容 [ ] 待办", memo?.content)
+        assertEquals(true, memo?.hasUncheckedTasks)
+        assertEquals(listOf("memos/v4"), store.searchMemos(accountKey, "内容").map { it.name })
+        val draft = database.draftDao().get(accountKey, "memos/v4")
+        assertEquals("draft before v5", draft?.content)
+
+        val embedding = MemoEmbeddingEntity(
+            accountKey = accountKey,
+            memoName = "memos/v4",
+            contentHash = com.brycewg.rememos.data.embedding.hashText("v4 内容 [ ] 待办"),
+            model = "embed-model",
+            dimension = 2,
+            embedImages = false,
+            vector = com.brycewg.rememos.data.embedding.encodeVector(floatArrayOf(1f, 0f)),
+            updatedAtMs = 5L,
+        )
+        database.embeddingDao().upsert(embedding)
+        assertEquals(1, database.embeddingDao().countForAccount(accountKey))
+        assertEquals(
+            listOf("memos/v4"),
+            database.embeddingDao().getForAccountModelDimension(accountKey, "embed-model", 2)
+                .map { it.memoName },
+        )
+    }
 }

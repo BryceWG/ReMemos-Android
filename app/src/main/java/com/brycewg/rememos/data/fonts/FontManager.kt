@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Base64
@@ -42,7 +43,8 @@ data class InstalledFont(
 
 /**
  * Manages the app-private font directory: curated HTTPS-only downloads, SAF imports with
- * self-generated file names, header validation, atomic writes and fallback to system fonts.
+ * self-generated file names, streaming writes to `.part` files with header validation and atomic
+ * renames, and fallback to system fonts for missing/corrupt files.
  */
 class FontManager(
     private val context: Context,
@@ -59,7 +61,19 @@ class FontManager(
     val installed: StateFlow<List<InstalledFont>> = _installed.asStateFlow()
 
     init {
+        cleanupStalePartFiles()
         refreshInstalled()
+    }
+
+    /** Remove any `.part` leftovers from a previous process that died mid-download/import. */
+    private fun cleanupStalePartFiles() {
+        try {
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".part") }
+                ?.forEach { runCatching { it.delete() } }
+        } catch (_: Exception) {
+            // Cleanup is best effort.
+        }
     }
 
     fun refreshInstalled() {
@@ -105,7 +119,7 @@ class FontManager(
         val trimmed = key.trim()
         if (trimmed.isEmpty()) return null
         val file = fileForChoiceKey(trimmed) ?: return null
-        if (!file.isFile || file.length() < MIN_DOWNLOADED_FONT_BYTES) return null
+        if (!file.isFile || file.length() < MIN_FONT_FILE_BYTES) return null
         val stamp = "${file.lastModified()}:${file.length()}"
         familyCache[trimmed]?.let { cached ->
             if (cached.stamp == stamp) return cached.family
@@ -134,16 +148,24 @@ class FontManager(
     }
 
     suspend fun downloadCurated(spec: FontSpec): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!validateFontDownloadUrl(spec.downloadUrl)) {
+        // Only hardcoded catalog entries (all HTTPS) are downloadable; never arbitrary URLs.
+        val known = fontSpecById(spec.id)
+        if (known == null || known.downloadUrl != spec.downloadUrl) {
+            return@withContext Result.failure(IllegalArgumentException("字体下载地址不在内置字体目录中"))
+        }
+        if (!validateFontDownloadUrl(known.downloadUrl)) {
             return@withContext Result.failure(IllegalArgumentException("字体下载地址必须使用 HTTPS"))
         }
-        val existing = File(dir, spec.fileName)
+        val existing = File(dir, known.fileName)
         if (existing.isFile && existing.length() >= MIN_DOWNLOADED_FONT_BYTES && fileLooksValid(existing)) {
             return@withContext Result.success(Unit)
         }
-        val tmp = File(dir, "${spec.fileName}.part")
+        val tmp = File(dir, "${known.fileName}.part")
+        var connection: HttpURLConnection? = null
         try {
-            val connection = (URL(spec.downloadUrl).openConnection() as HttpURLConnection).apply {
+            dir.mkdirs()
+            tmp.delete()
+            val active = (URL(known.downloadUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 20_000
                 readTimeout = 90_000
@@ -151,13 +173,13 @@ class FontManager(
                 setRequestProperty("Accept", "application/octet-stream")
                 setRequestProperty("User-Agent", "ReMemos-Android")
             }
-            try {
-                val code = connection.responseCode
-                if (code !in 200..299) {
-                    return@withContext Result.failure(IllegalStateException("字体源返回 HTTP $code"))
-                }
-                val bytes = connection.inputStream.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
+            connection = active
+            val code = active.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("字体源返回 HTTP $code")
+            }
+            active.inputStream.use { input ->
+                FileOutputStream(tmp).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var total = 0L
                     while (true) {
@@ -166,60 +188,76 @@ class FontManager(
                         if (read < 0) break
                         total += read
                         if (total > MAX_FONT_BYTES) {
-                            return@withContext Result.failure(IllegalStateException("字体文件超过大小上限（40 MB）"))
+                            throw IllegalArgumentException("字体文件超过大小上限（40 MB）")
                         }
-                        out.write(buffer, 0, read)
+                        output.write(buffer, 0, read)
                     }
-                    out.toByteArray()
-                }
-                if (!isValidFontData(bytes) || bytes.size < MIN_DOWNLOADED_FONT_BYTES) {
-                    return@withContext Result.failure(IllegalStateException("下载的文件不是有效的 TTF/OTF 字体"))
-                }
-                dir.mkdirs()
-                FileOutputStream(tmp).use { output ->
-                    output.write(bytes)
                     output.fd.sync()
                 }
-                if (!tmp.renameTo(existing)) {
-                    tmp.delete()
-                    return@withContext Result.failure(IllegalStateException("保存字体文件失败"))
-                }
-                familyCache.remove(curatedFontKey(spec))
-                refreshInstalled()
-                Result.success(Unit)
-            } finally {
-                connection.disconnect()
             }
+            if (tmp.length() < MIN_DOWNLOADED_FONT_BYTES || !fileLooksValid(tmp)) {
+                throw IllegalArgumentException("下载的文件不是有效的 TTF/OTF 字体")
+            }
+            if (existing.exists() && !existing.delete()) {
+                throw IllegalStateException("替换旧字体文件失败")
+            }
+            if (!tmp.renameTo(existing)) {
+                throw IllegalStateException("保存字体文件失败")
+            }
+            familyCache.remove(curatedFontKey(known))
+            refreshInstalled()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             tmp.delete()
             throw e
         } catch (e: Exception) {
             tmp.delete()
             Result.failure(e)
+        } finally {
+            connection?.disconnect()
         }
     }
 
     suspend fun importFromUri(uri: Uri): Result<InstalledFont> = withContext(Dispatchers.IO) {
         var tmp: File? = null
         try {
-            val bytes = readUriBounded(uri, MAX_FONT_BYTES)
-            if (!isValidFontData(bytes)) {
-                return@withContext Result.failure(IllegalArgumentException("仅支持有效的 TTF/OTF/TTC 字体文件"))
-            }
-            val ext = fontExtensionForData(bytes)
-            val fileName = "imported-${UUID.randomUUID()}.$ext"
-            val dest = File(dir, fileName)
-            tmp = File(dir, "$fileName.part")
-            dir.mkdirs()
-            FileOutputStream(tmp).use { output ->
-                output.write(bytes)
-                output.fd.sync()
-            }
-            if (!tmp.renameTo(dest)) {
-                tmp.delete()
-                return@withContext Result.failure(IllegalStateException("保存导入字体失败"))
-            }
             val display = sanitizeDisplayName(queryDisplayName(uri).substringBeforeLast('.'))
+            val uuid = UUID.randomUUID()
+            dir.mkdirs()
+            val part = File(dir, "imported-$uuid.part")
+            tmp = part
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("无法读取所选字体文件")
+            input.use { source ->
+                FileOutputStream(part).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_FONT_BYTES) {
+                            throw IllegalArgumentException("字体文件超过大小上限（40 MB）")
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (part.length() < MIN_FONT_FILE_BYTES || !fileLooksValid(part)) {
+                throw IllegalArgumentException("仅支持有效的 TTF/OTF/TTC 字体文件")
+            }
+            val ext = fontExtensionForFile(part)
+            val fileName = "imported-$uuid.$ext"
+            val dest = File(dir, fileName)
+            if (dest.exists() && !dest.delete()) {
+                throw IllegalStateException("保存导入字体失败")
+            }
+            if (!part.renameTo(dest)) {
+                throw IllegalStateException("保存导入字体失败")
+            }
+            tmp = null
             writeImportMeta(readImportMeta() + (fileName to display))
             familyCache.remove(importedFontKey(fileName))
             refreshInstalled()
@@ -293,22 +331,13 @@ class FontManager(
         }
     }
 
-    private fun readUriBounded(uri: Uri, maxBytes: Long): ByteArray {
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw java.io.IOException("无法读取所选字体文件")
-        input.use { source ->
-            val out = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(64 * 1024)
-            var total = 0L
-            while (true) {
-                val read = source.read(buffer)
-                if (read < 0) break
-                total += read
-                if (total > maxBytes) throw IllegalArgumentException("字体文件超过大小上限（40 MB）")
-                out.write(buffer, 0, read)
-            }
-            return out.toByteArray()
+    private fun fontExtensionForFile(file: File): String {
+        val header = ByteArray(4)
+        file.inputStream().use { input ->
+            val read = input.read(header)
+            if (read < 4) return "ttf"
         }
+        return fontExtensionForData(header)
     }
 
     private fun queryDisplayName(uri: Uri): String {
@@ -372,4 +401,8 @@ class FontManager(
     }
 
     private data class CachedFamily(val stamp: String, val family: FontFamily)
+
+    companion object {
+        private const val MIN_FONT_FILE_BYTES = 12L
+    }
 }
