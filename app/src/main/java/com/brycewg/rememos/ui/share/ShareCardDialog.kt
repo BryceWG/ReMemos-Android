@@ -28,7 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -136,10 +135,9 @@ fun ShareCardDialog(
         }
     }
 
-    DisposableEffect(preloaded) {
-        val held = preloaded
-        onDispose { recycleShareBitmaps(held) }
-    }
+    // Bitmaps committed to [preloaded] may still be referenced by an older dialog frame or
+    // exit animation after the state changes, so hand them to GC instead of calling recycle().
+    // Only never-displayed leftovers from a cancelled load are recycled in the loader below.
 
     val targetWidthPx = remember(cardWidthPx) {
         if (cardWidthPx <= 0) {
@@ -576,10 +574,6 @@ private fun decodeShareBitmap(bytes: ByteArray, targetWidthPx: Int): ImageBitmap
     } catch (_: Exception) {
         null
     }
-}
-
-private fun recycleShareBitmaps(images: Map<String, ImageBitmap>) {
-    recycleShareBitmapsList(images.values.toList())
 }
 
 private fun recycleShareBitmapsList(bitmaps: List<ImageBitmap>) {
