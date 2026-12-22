@@ -88,4 +88,7 @@
     <string name="settings_monet_summary">根据系统壁纸生成配色</string>
 
     <string name="back">返回</string>
+    <string name="notes_expand">展开</string>
+    <string name="notes_collapse">收起</string>
+    <string name="notes_lightbox_close">关闭</string>
 </resources>

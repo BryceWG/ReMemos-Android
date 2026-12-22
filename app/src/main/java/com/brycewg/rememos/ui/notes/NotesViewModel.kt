@@ -11,16 +11,24 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.repository.MemoSyncManager
+import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.data.repository.SyncFailure
+import com.brycewg.rememos.data.repository.taskToggleMessage
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
+import com.brycewg.rememos.domain.model.userResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -43,6 +51,7 @@ class NotesViewModel(
     private val account: AccountInfo,
     localStore: MemoLocalStore,
     private val syncManager: MemoSyncManager,
+    private val taskToggleService: MemoTaskToggleService,
     private val clientProvider: () -> MemosApiClient?,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
@@ -51,10 +60,16 @@ class NotesViewModel(
         savedStateHandle.get<Int>(KEY_LIMIT)?.coerceIn(INITIAL_LIMIT, MAX_LIMIT) ?: INITIAL_LIMIT,
     )
     private val manualRefresh = MutableStateFlow(false)
+    private val _expandedNames = MutableStateFlow(
+        savedStateHandle.get<ArrayList<String>>(KEY_EXPANDED)?.toSet().orEmpty(),
+    )
+    val expandedNames: StateFlow<Set<String>> = _expandedNames.asStateFlow()
+    private val _userMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val userMessages: SharedFlow<String> = _userMessages.asSharedFlow()
 
     private val timeline = limit
         .flatMapLatest { currentLimit -> localStore.observeTimeline(accountKey, currentLimit) }
-        .map { rows -> rows.map { it.toUiModel() } }
+        .map { rows -> rows.map { it.toUiModel(account.serverUrl, account.userResource()) } }
         .flowOn(Dispatchers.Default)
 
     private val lastSyncedAt = localStore.observeLastSyncedAt(accountKey)
@@ -90,6 +105,13 @@ class NotesViewModel(
                     if (!syncing) manualRefresh.value = false
                 }
         }
+        viewModelScope.launch {
+            taskToggleService.outcomes
+                .filter { it.accountKey == accountKey }
+                .collect { event ->
+                    taskToggleMessage(event.outcome)?.let { _userMessages.tryEmit(it) }
+                }
+        }
     }
 
     /** Pull-to-refresh or retry button. Joins an already running sync without starting a second. */
@@ -112,15 +134,32 @@ class NotesViewModel(
         savedStateHandle[KEY_LIMIT] = next
     }
 
+    fun toggleExpanded(name: String) {
+        val next = _expandedNames.value.toMutableSet().apply {
+            if (!add(name)) remove(name)
+        }.toSet()
+        _expandedNames.value = next
+        savedStateHandle[KEY_EXPANDED] = ArrayList(next)
+    }
+
+    fun toggleTask(name: String, line: Int, checked: Boolean) {
+        val client = clientProvider() ?: return
+        // The service runs writes on an application-level scope; this ViewModel only subscribes
+        // to outcomes, so leaving the page does not cancel or roll back an in-flight toggle.
+        taskToggleService.submitToggle(accountKey, name, line, checked, client)
+    }
+
     companion object {
         const val INITIAL_LIMIT = 20
         const val MAX_LIMIT = 5000
         private const val KEY_LIMIT = "notes_visible_limit"
+        private const val KEY_EXPANDED = "notes_expanded_names"
 
         fun factory(
             account: AccountInfo,
             localStore: MemoLocalStore,
             syncManager: MemoSyncManager,
+            taskToggleService: MemoTaskToggleService,
             clientProvider: () -> MemosApiClient?,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -128,6 +167,7 @@ class NotesViewModel(
                     account = account,
                     localStore = localStore,
                     syncManager = syncManager,
+                    taskToggleService = taskToggleService,
                     clientProvider = clientProvider,
                     savedStateHandle = createSavedStateHandle(),
                 )

@@ -1,5 +1,6 @@
 package com.brycewg.rememos.data.repository
 
+import com.brycewg.rememos.data.images.ImageAuthStore
 import com.brycewg.rememos.data.local.prefs.AccountReadResult
 import com.brycewg.rememos.data.local.prefs.AppPreferences
 import com.brycewg.rememos.data.local.prefs.PatLoadResult
@@ -57,6 +58,7 @@ class AccountRepository(
     private val clientFactory: (serverUrl: String, token: String) -> MemosApiClient =
         { serverUrl, token -> MemosApiClient(serverUrl, token) },
     private val sessionData: SessionDataCleaner = SessionDataCleaner { true },
+    private val imageAuth: ImageAuthStore = ImageAuthStore(),
 ) {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Loading)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
@@ -82,6 +84,7 @@ class AccountRepository(
             }
             AccountReadResult.Missing -> {
                 clearStoredSessionLocked()
+                closeClientLocked()
                 completePendingLocalDataCleanupIfNeeded()
                 restoreCompleted = true
                 _authState.value = AuthState.LoggedOut
@@ -91,6 +94,7 @@ class AccountRepository(
         }
         if (account.serverUrl.isBlank() || account.username.isBlank()) {
             clearStoredSessionLocked()
+            closeClientLocked()
             completePendingLocalDataCleanupIfNeeded()
             restoreCompleted = true
             _authState.value = AuthState.LoggedOut
@@ -102,6 +106,7 @@ class AccountRepository(
                 val token = pat.token.trim()
                 if (token.isBlank()) {
                     clearStoredSessionLocked()
+                    closeClientLocked()
                     completePendingLocalDataCleanupIfNeeded()
                     restoreCompleted = true
                     _authState.value = AuthState.LoggedOut
@@ -109,17 +114,21 @@ class AccountRepository(
                 }
                 closeClientLocked()
                 apiClient = clientFactory(account.serverUrl, token)
+                imageAuth.update(account.serverUrl, token)
+                sessionData.beginSessionWrites()
                 restoreCompleted = true
                 _authState.value = AuthState.LoggedIn(account)
             }
             PatLoadResult.Missing, PatLoadResult.Corrupt -> {
                 clearStoredSessionLocked()
+                closeClientLocked()
                 completePendingLocalDataCleanupIfNeeded()
                 restoreCompleted = true
                 _authState.value = AuthState.LoggedOut
             }
             is PatLoadResult.Unavailable -> {
                 // Temporary Keystore/DataStore failure: keep stored session intact for retry.
+                closeClientLocked()
                 _authState.value = AuthState.LoggedOut
             }
         }
@@ -185,6 +194,8 @@ class AccountRepository(
                         preferences.saveSession(account, encryptedPat)
                         closeClientLocked()
                         apiClient = client
+                        imageAuth.update(account.serverUrl, token)
+                        sessionData.beginSessionWrites()
                         restoreCompleted = true
                         _authState.value = AuthState.LoggedIn(account)
                         handedOff = true
@@ -221,6 +232,7 @@ class AccountRepository(
             throw e
         } catch (_: Exception) {
             // Clearing credentials failed: keep the in-memory session and client so the user can retry.
+            sessionData.beginSessionWrites()
             LogoutResult.StorageError
         }
     }
@@ -259,6 +271,7 @@ class AccountRepository(
     private fun closeClientLocked() {
         apiClient?.close()
         apiClient = null
+        imageAuth.clear()
     }
 
     private fun MemosResult<*>.toLoginFailure(): LoginResult.Failure = when (this) {

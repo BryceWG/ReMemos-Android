@@ -146,11 +146,14 @@ fun normalizeServerUrl(raw: String): String? {
     return "$scheme://$authority$path"
 }
 
-fun MemosApiClient.attachmentUrl(attachment: AttachmentDto): String {
+fun attachmentUrl(baseUrl: String, attachment: AttachmentDto): String {
     if (attachment.externalLink.isNotEmpty()) return attachment.externalLink
     if (baseUrl.isEmpty()) return ""
     return "$baseUrl/file/${attachment.name}/${encodePathSegment(attachment.filename)}"
 }
+
+fun MemosApiClient.attachmentUrl(attachment: AttachmentDto): String =
+    attachmentUrl(baseUrl, attachment)
 
 fun MemosApiClient.memoUrl(memo: MemoDto): String {
     if (baseUrl.isEmpty()) return ""
@@ -335,6 +338,20 @@ class MemosApiClient(
         return requireName(
             decodeJsonResponse(
                 executeRaw(HttpMethod.Post, "$base/api/memos", body),
+                MemoDto.serializer(),
+            ),
+            MemoDto::name,
+            "服务器返回的笔记信息不完整",
+        )
+    }
+
+    suspend fun getMemo(name: String): MemosResult<MemoDto> {
+        val base = requireBaseUrl() ?: return MemosResult.InvalidServerUrl()
+        val id = name.trim().removePrefix("memos/")
+        if (id.isBlank()) return MemosResult.InvalidRequest("缺少笔记标识")
+        return requireName(
+            decodeJsonResponse(
+                executeRaw(HttpMethod.Get, "$base/api/memos/${encodePathSegment(id)}", null),
                 MemoDto.serializer(),
             ),
             MemoDto::name,
@@ -723,6 +740,8 @@ private fun defaultMemosHttpClient(): HttpClient = HttpClient(OkHttp) {
 
 private fun encodePathSegment(value: String): String =
     URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+
+fun isSameOriginUrl(first: String, second: String): Boolean = isSameOrigin(first, second)
 
 private fun isSameOrigin(first: String, second: String): Boolean {
     val a = parseOrigin(first) ?: return false

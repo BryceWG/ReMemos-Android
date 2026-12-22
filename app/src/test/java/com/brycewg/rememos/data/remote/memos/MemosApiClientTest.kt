@@ -272,6 +272,26 @@ class MemosApiClientTest {
     }
 
     @Test
+    fun getMemoFetchesLatestMemoByName() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { request ->
+            assertEquals(HttpMethod.Get, request.method)
+            assertEquals("/api/memos/abc", request.url.encodedPath)
+            json(
+                """{"name":"memos/abc","content":"latest","creator":"users/1","updateTime":"2026-12-22T10:00:00Z"}""",
+            )
+        }
+        val result = client.getMemo("memos/abc")
+        assertTrue(result is MemosResult.Success)
+        assertEquals("latest", (result as MemosResult.Success).value.content)
+        assertEquals(1, requests.size)
+
+        val invalid = client.getMemo("")
+        assertTrue(invalid is MemosResult.InvalidRequest)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun updateMemoWithoutFieldsFailsWithoutNetworkCall() = runBlocking {
         val requests = mutableListOf<HttpRequestData>()
         val client = clientWith(requests = requests) { json("{}") }

@@ -23,6 +23,9 @@ import kotlinx.coroutines.launch
 fun interface SessionDataCleaner {
     /** Cancels any in-flight sync and clears all local memo data. Returns false on storage failure. */
     suspend fun cancelSyncAndClearAll(): Boolean
+
+    /** Re-enables write operations after a session has been restored or logged in. */
+    fun beginSessionWrites() {}
 }
 
 enum class SyncFailureKind {
@@ -58,6 +61,7 @@ sealed interface SyncOutcome {
 class MemoSyncManager(
     private val localStore: MemoLocalStore,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val mutationTracker: MemoMutationTracker = MemoMutationTracker(),
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) : SessionDataCleaner {
     private val lock = Any()
@@ -154,6 +158,19 @@ class MemoSyncManager(
         isCurrent: () -> Boolean,
     ): SyncOutcome {
         if (!isCurrent()) return SyncOutcome.Cancelled
+        val accountKey = account.accountKey()
+        try {
+            // Any UPDATE_CONTENT op not owned by an in-process mutation is a leftover from a
+            // killed process or a failed cleanup; let the server snapshot restore that note.
+            localStore.clearStaleContentOps(accountKey) {
+                mutationTracker.activeNames(accountKey)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return SyncOutcome.Failure(SyncFailure(SyncFailureKind.Storage))
+        }
+        val mutationSnapshot = mutationTracker.snapshot()
         val beforeIdentity = verifySessionIdentity(client, account)
         if (beforeIdentity != null) return beforeIdentity
         if (!isCurrent()) return SyncOutcome.Cancelled
@@ -178,7 +195,6 @@ class MemoSyncManager(
         if (afterIdentity != null) return afterIdentity
         if (!isCurrent()) return SyncOutcome.Cancelled
 
-        val accountKey = account.accountKey()
         val normalEntities = normal.mapNotNull { dto ->
             if (dto.name.isBlank()) null else dto.toMemoEntity(accountKey, MemosState.NORMAL)
         }
@@ -191,6 +207,9 @@ class MemoSyncManager(
                 normal = normalEntities,
                 archived = archivedEntities,
                 syncedAtEpochMs = nowMs(),
+                protectedNames = {
+                    mutationTracker.changedSince(mutationSnapshot)[accountKey].orEmpty()
+                },
             )
             true
         } catch (e: CancellationException) {
