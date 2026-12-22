@@ -8,12 +8,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.data.repository.AuthState
+import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.domain.model.AppThemeMode
+import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.ui.editor.EditorPage
 import com.brycewg.rememos.ui.login.LoginPage
 import com.brycewg.rememos.ui.notes.DetailPage
+import com.brycewg.rememos.ui.notes.NotesViewModel
 import com.brycewg.rememos.ui.shell.AppShell
 import com.brycewg.rememos.ui.theme.ThemePreferences
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
@@ -26,6 +31,8 @@ fun AppRoot(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onMonetEnabledChange: (Boolean) -> Unit,
     accountRepository: AccountRepository,
+    memoLocalStore: MemoLocalStore,
+    syncManager: MemoSyncManager,
 ) {
     val authState by accountRepository.authState.collectAsStateWithLifecycle()
 
@@ -45,7 +52,14 @@ fun AppRoot(
         return
     }
 
-    val rootRoute: Route = if (state is AuthState.LoggedIn) Route.Shell else Route.Login
+    val loggedInAccount = (state as? AuthState.LoggedIn)?.account
+    LaunchedEffect(loggedInAccount?.accountKey()) {
+        val account = loggedInAccount ?: return@LaunchedEffect
+        val client = accountRepository.currentClient() ?: return@LaunchedEffect
+        syncManager.requestSync(account, client)
+    }
+
+    val rootRoute: Route = if (loggedInAccount != null) Route.Shell else Route.Login
     val backStack = rememberNavBackStack<Route>(rootRoute)
     LaunchedEffect(rootRoute) {
         // Keep restored detail/editor entries; only reset when the stack bottom disagrees with
@@ -57,6 +71,20 @@ fun AppRoot(
     }
     val popBack: () -> Unit = {
         if (backStack.size > 1) backStack.removeLastOrNull()
+    }
+
+    val notesViewModel: NotesViewModel? = if (loggedInAccount != null) {
+        viewModel(
+            key = "notes-${loggedInAccount.accountKey()}",
+            factory = NotesViewModel.factory(
+                account = loggedInAccount,
+                localStore = memoLocalStore,
+                syncManager = syncManager,
+                clientProvider = { accountRepository.currentClient() },
+            ),
+        )
+    } else {
+        null
     }
 
     NavDisplay(
@@ -73,11 +101,13 @@ fun AppRoot(
         }
         entry<Route.Shell> {
             val account = (state as? AuthState.LoggedIn)?.account ?: return@entry
+            val vm = notesViewModel ?: return@entry
             AppShell(
                 themePreferences = themePreferences,
                 onThemeModeChange = onThemeModeChange,
                 onMonetEnabledChange = onMonetEnabledChange,
                 account = account,
+                notesViewModel = vm,
                 onLogout = { accountRepository.logout() },
                 onOpenDetail = { name ->
                     val next = Route.Detail(name)
@@ -86,7 +116,21 @@ fun AppRoot(
             )
         }
         entry<Route.Detail> { route ->
-            DetailPage(name = route.name, onBack = popBack)
+            val account = (state as? AuthState.LoggedIn)?.account
+            if (account == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MiuixTheme.colorScheme.surface),
+                )
+            } else {
+                DetailPage(
+                    accountKey = account.accountKey(),
+                    name = route.name,
+                    localStore = memoLocalStore,
+                    onBack = popBack,
+                )
+            }
         }
         entry<Route.Editor> { route ->
             EditorPage(name = route.name, onBack = popBack)

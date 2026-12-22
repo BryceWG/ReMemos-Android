@@ -25,6 +25,7 @@ import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.ui.attachments.AttachmentsPage
 import com.brycewg.rememos.ui.calendar.CalendarPage
 import com.brycewg.rememos.ui.notes.NotesPage
+import com.brycewg.rememos.ui.notes.NotesViewModel
 import com.brycewg.rememos.ui.settings.SettingsPage
 import com.brycewg.rememos.ui.theme.ThemePreferences
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -54,6 +55,7 @@ fun AppShell(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onMonetEnabledChange: (Boolean) -> Unit,
     account: AccountInfo,
+    notesViewModel: NotesViewModel,
     onLogout: suspend () -> LogoutResult,
     onOpenDetail: (String) -> Unit,
 ) {
@@ -110,6 +112,7 @@ fun AppShell(
                 ) { index ->
                     when (destinations[index]) {
                         ShellDestination.Notes -> NotesPage(
+                            viewModel = notesViewModel,
                             onOpenDetail = onOpenDetail,
                             contentPadding = pageContentPadding,
                         )
