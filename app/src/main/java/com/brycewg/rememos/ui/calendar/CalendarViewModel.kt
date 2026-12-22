@@ -57,14 +57,15 @@ class CalendarViewModel(
     private val account: AccountInfo,
     private val localStore: MemoLocalStore,
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val todayProvider: () -> LocalDate = { LocalDate.now(ZoneId.systemDefault()) },
 ) : ViewModel() {
     private val accountKey = account.accountKey()
     private val zone: ZoneId = ZoneId.systemDefault()
-    private val today: LocalDate = LocalDate.now(zone)
-    private val todayKey: String = today.toString()
+    private val initialToday: LocalDate = todayProvider()
+    private val _today = MutableStateFlow(initialToday)
 
-    private val _year = MutableStateFlow(savedStateHandle.get<Int>(KEY_YEAR) ?: today.year)
-    private val _month = MutableStateFlow(savedStateHandle.get<Int>(KEY_MONTH) ?: today.monthValue)
+    private val _year = MutableStateFlow(savedStateHandle.get<Int>(KEY_YEAR) ?: initialToday.year)
+    private val _month = MutableStateFlow(savedStateHandle.get<Int>(KEY_MONTH) ?: initialToday.monthValue)
     private val _selectedDate = MutableStateFlow(savedStateHandle.get<String>(KEY_DATE).orEmpty())
 
     private val normalMemos = localStore.observeAllMemos(accountKey)
@@ -117,11 +118,12 @@ class CalendarViewModel(
         monthDataFlow,
         dayMemosFlow,
         _selectedDate,
-    ) { monthData, dayMemos, selected ->
+        _today,
+    ) { monthData, dayMemos, selected, today ->
         CalendarUiState(
             year = monthData.year,
             month = monthData.month,
-            todayKey = todayKey,
+            todayKey = today.toString(),
             selectedDate = selected,
             monthMap = monthData.monthMap,
             snippets = monthData.snippets,
@@ -134,7 +136,7 @@ class CalendarViewModel(
         initialValue = CalendarUiState(
             year = _year.value,
             month = _month.value,
-            todayKey = todayKey,
+            todayKey = initialToday.toString(),
             selectedDate = _selectedDate.value,
         ),
     )
@@ -170,13 +172,21 @@ class CalendarViewModel(
         savedStateHandle[KEY_DATE] = ""
     }
 
+    /** Re-reads the device date so returning to the app after midnight refreshes the highlight. */
+    fun refreshToday() {
+        _today.value = todayProvider()
+    }
+
     fun goToday() {
+        val today = todayProvider()
+        _today.value = today
+        val key = today.toString()
         _year.value = today.year
         _month.value = today.monthValue
-        _selectedDate.value = todayKey
+        _selectedDate.value = key
         savedStateHandle[KEY_YEAR] = today.year
         savedStateHandle[KEY_MONTH] = today.monthValue
-        savedStateHandle[KEY_DATE] = todayKey
+        savedStateHandle[KEY_DATE] = key
     }
 
     companion object {

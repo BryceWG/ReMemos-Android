@@ -731,7 +731,6 @@ fun NotesPage(
                 onClick = {
                     tagRenameTarget = actionTag
                     tagActionTarget = null
-                    viewModel.loadTagImpact(actionTag, batchIncludeChildren)
                 },
                 colors = ButtonDefaults.textButtonColorsPrimary(),
                 modifier = Modifier.fillMaxWidth(),
@@ -741,7 +740,6 @@ fun NotesPage(
                 onClick = {
                     tagDeleteTarget = actionTag
                     tagActionTarget = null
-                    viewModel.loadTagImpact(actionTag, batchIncludeChildren)
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -755,6 +753,11 @@ fun NotesPage(
 
     val renameTag = tagRenameTarget
     val renameState = remember(renameTag) { TextFieldState() }
+    LaunchedEffect(renameTag, batchIncludeChildren) {
+        if (renameTag != null) {
+            viewModel.loadTagImpact(renameTag, batchIncludeChildren)
+        }
+    }
     val renameScopeText = tagImpact?.let { impact ->
         if (impact.total == 0) {
             "没有可修改的匹配笔记"
@@ -815,6 +818,11 @@ fun NotesPage(
     }
 
     val deleteTag = tagDeleteTarget
+    LaunchedEffect(deleteTag, batchIncludeChildren) {
+        if (deleteTag != null) {
+            viewModel.loadTagImpact(deleteTag, batchIncludeChildren)
+        }
+    }
     val deleteScopeText = tagImpact?.let { impact ->
         if (impact.total == 0) {
             "没有可修改的匹配笔记"
@@ -836,10 +844,7 @@ fun NotesPage(
         ) {
             TextButton(
                 text = if (batchIncludeChildren) "✓ 同时移除子标签" else "同时移除子标签",
-                onClick = {
-                    batchIncludeChildren = !batchIncludeChildren
-                    viewModel.loadTagImpact(deleteTag, batchIncludeChildren)
-                },
+                onClick = { batchIncludeChildren = !batchIncludeChildren },
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(

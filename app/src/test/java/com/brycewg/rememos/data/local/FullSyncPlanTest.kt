@@ -76,4 +76,18 @@ class FullSyncPlanTest {
         assertEquals(listOf("memos/b"), plan.upserts.map { it.name })
         assertEquals(false, plan.upserts.single().hasUncheckedTasks)
     }
+
+    @Test
+    fun residualPendingRowWithSameContentIsStillSyncedBackToSyncedStatus() {
+        val existingPending = memo("memos/pending").copy(syncStatus = "PENDING")
+        val incoming = memo("memos/pending")
+        val plan = planFullSync(
+            existingNames = setOf("memos/pending"),
+            incoming = listOf(incoming),
+            pendingNames = emptySet(),
+            existingByName = mapOf("memos/pending" to existingPending),
+        )
+        assertEquals(listOf("memos/pending"), plan.upserts.map { it.name })
+        assertEquals("SYNCED", plan.upserts.single().syncStatus)
+    }
 }

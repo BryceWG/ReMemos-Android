@@ -47,12 +47,12 @@ fun planFullSync(
     return FullSyncPlan(upserts = upserts, deleteNames = deleteNames, protectedNames = protectedNames)
 }
 
-/** Compares every persisted field (including derived hasUncheckedTasks) to skip unchanged rows. */
+/**
+ * Compares every persisted field (including syncStatus and derived hasUncheckedTasks) so rows
+ * left PENDING without a pending operation are still re-synced back to SYNCED.
+ */
 private fun sameSyncedMemo(existing: MemoEntity, incoming: MemoEntity): Boolean =
-    existing.copy(
-        accountKey = incoming.accountKey,
-        syncStatus = incoming.syncStatus,
-    ) == incoming
+    existing == incoming
 
 /** Local memo storage contract used by sync and UI. */
 interface MemoLocalStore {
