@@ -40,10 +40,16 @@ data class NotesUiState(
     val isLoading: Boolean = true,
     val memos: List<MemoUiModel> = emptyList(),
     val visibleLimit: Int = NotesViewModel.INITIAL_LIMIT,
+    val isArchivedView: Boolean = false,
     val isSyncing: Boolean = false,
     val isRefreshing: Boolean = false,
     val failure: SyncFailure? = null,
     val lastSyncedAtEpochMs: Long? = null,
+)
+
+private data class TimelineSelection(
+    val memos: List<MemoUiModel>,
+    val isArchivedView: Boolean,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -67,10 +73,30 @@ class NotesViewModel(
     private val _userMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val userMessages: SharedFlow<String> = _userMessages.asSharedFlow()
 
-    private val timeline = limit
+    private val showArchived = MutableStateFlow(
+        savedStateHandle.get<Boolean>(KEY_ARCHIVED) ?: false,
+    )
+    val isArchivedView: StateFlow<Boolean> = showArchived.asStateFlow()
+
+    private val normalTimeline = limit
         .flatMapLatest { currentLimit -> localStore.observeTimeline(accountKey, currentLimit) }
         .map { rows -> rows.map { it.toUiModel(account.serverUrl, account.userResource()) } }
         .flowOn(Dispatchers.Default)
+
+    private val archivedTimeline = localStore.observeArchived(accountKey)
+        .map { rows -> rows.map { it.toUiModel(account.serverUrl, account.userResource()) } }
+        .flowOn(Dispatchers.Default)
+
+    private val timeline = combine(
+        normalTimeline,
+        archivedTimeline,
+        showArchived,
+    ) { normal, archived, archivedView ->
+        TimelineSelection(
+            memos = if (archivedView) archived else normal,
+            isArchivedView = archivedView,
+        )
+    }
 
     private val lastSyncedAt = localStore.observeLastSyncedAt(accountKey)
 
@@ -80,11 +106,12 @@ class NotesViewModel(
         syncManager.state,
         manualRefresh,
         limit,
-    ) { memos, lastSync, syncState, manual, currentLimit ->
+    ) { selection, lastSync, syncState, manual, currentLimit ->
         NotesUiState(
             isLoading = false,
-            memos = memos,
+            memos = selection.memos,
             visibleLimit = currentLimit,
+            isArchivedView = selection.isArchivedView,
             isSyncing = syncState.isSyncing,
             isRefreshing = manual && syncState.isSyncing,
             failure = syncState.failure,
@@ -134,6 +161,12 @@ class NotesViewModel(
         savedStateHandle[KEY_LIMIT] = next
     }
 
+    fun toggleArchivedView() {
+        val next = !showArchived.value
+        showArchived.value = next
+        savedStateHandle[KEY_ARCHIVED] = next
+    }
+
     fun toggleExpanded(name: String) {
         val next = _expandedNames.value.toMutableSet().apply {
             if (!add(name)) remove(name)
@@ -154,6 +187,7 @@ class NotesViewModel(
         const val MAX_LIMIT = 5000
         private const val KEY_LIMIT = "notes_visible_limit"
         private const val KEY_EXPANDED = "notes_expanded_names"
+        private const val KEY_ARCHIVED = "notes_archived_view"
 
         fun factory(
             account: AccountInfo,

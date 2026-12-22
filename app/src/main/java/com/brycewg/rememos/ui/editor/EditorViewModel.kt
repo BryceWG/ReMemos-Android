@@ -1,0 +1,713 @@
+package com.brycewg.rememos.ui.editor
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.brycewg.rememos.data.attachments.AttachmentFileStore
+import com.brycewg.rememos.data.attachments.AttachmentTooLargeException
+import com.brycewg.rememos.data.attachments.sanitizeAttachmentFilename
+import com.brycewg.rememos.data.local.MemoEntity
+import com.brycewg.rememos.data.local.MemoLocalStore
+import com.brycewg.rememos.data.remote.memos.AttachmentDto
+import com.brycewg.rememos.data.remote.memos.MemosApiClient
+import com.brycewg.rememos.data.remote.memos.MemosVisibility
+import com.brycewg.rememos.data.repository.AttachmentUploadEvent
+import com.brycewg.rememos.data.repository.AttachmentUploadProgress
+import com.brycewg.rememos.data.repository.AttachmentUploadService
+import com.brycewg.rememos.data.repository.DraftAttachment
+import com.brycewg.rememos.data.repository.DraftAttachmentStatus
+import com.brycewg.rememos.data.repository.EditorDraft
+import com.brycewg.rememos.data.repository.EditorDraftRepository
+import com.brycewg.rememos.data.repository.MemoMutationResult
+import com.brycewg.rememos.data.repository.MemoMutationService
+import com.brycewg.rememos.data.repository.NEW_DRAFT_KEY
+import com.brycewg.rememos.domain.model.isEditorDirty
+import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
+import com.brycewg.rememos.ui.notes.toUiModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+data class EditorUiState(
+    val loading: Boolean = true,
+    val isNew: Boolean = true,
+    val content: String = "",
+    val visibility: String = MemosVisibility.PRIVATE,
+    val attachments: List<DraftAttachment> = emptyList(),
+    val existingAttachments: List<MemoAttachmentUiModel> = emptyList(),
+    val progressById: Map<String, Float> = emptyMap(),
+    val availableTags: List<String> = emptyList(),
+    val baseUpdateTimeEpochMs: Long = 0L,
+    val baselineContent: String = "",
+    val baselineVisibility: String = MemosVisibility.PRIVATE,
+    val isDirty: Boolean = false,
+    val isSaving: Boolean = false,
+    val conflict: MemoEntity? = null,
+    val showDiscardDialog: Boolean = false,
+    val shouldExit: Boolean = false,
+)
+
+class EditorViewModel(
+    private val accountKey: String,
+    private val serverUrl: String,
+    private val currentUserResource: String,
+    private val targetMemoName: String?,
+    private val localStore: MemoLocalStore,
+    private val drafts: EditorDraftRepository,
+    private val fileStore: AttachmentFileStore,
+    private val mutationService: MemoMutationService,
+    private val uploadService: AttachmentUploadService,
+    private val clientProvider: () -> MemosApiClient?,
+) : ViewModel() {
+    val isNew: Boolean = targetMemoName == null
+    private val draftKey: String = targetMemoName ?: NEW_DRAFT_KEY
+
+    private val _state = MutableStateFlow(EditorUiState(isNew = isNew))
+    val state: StateFlow<EditorUiState> = _state.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private var autosaveJob: Job? = null
+    private var loaded = false
+
+    init {
+        viewModelScope.launch {
+            loadInitial()
+        }
+        viewModelScope.launch {
+            uploadService.progress.collect { progress ->
+                if (progress.accountKey != accountKey || progress.draftKey != draftKey) return@collect
+                val fraction = if (progress.totalBytes <= 0L) {
+                    0f
+                } else {
+                    (progress.sentBytes.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
+                }
+                _state.update { current ->
+                    current.copy(progressById = current.progressById + (progress.attachmentId to fraction))
+                }
+            }
+        }
+        viewModelScope.launch {
+            uploadService.events.collect { event ->
+                if (event.accountKey != accountKey || event.draftKey != draftKey) return@collect
+                handleUploadEvent(event)
+            }
+        }
+    }
+
+    private suspend fun loadInitial() {
+        val loadedState = try {
+            withContext(Dispatchers.IO) {
+                val existing = if (targetMemoName != null) {
+                    localStore.getMemo(accountKey, targetMemoName)
+                } else {
+                    null
+                }
+                val draft = drafts.getDraft(accountKey, draftKey)
+                if (!isNew && existing == null && draft == null) {
+                    return@withContext null
+                }
+                val baselineContent = existing?.content.orEmpty()
+                val baselineVisibility = existing?.visibility?.uppercase()
+                    ?.ifBlank { MemosVisibility.PRIVATE }
+                    ?: MemosVisibility.PRIVATE
+                val content = draft?.content ?: baselineContent
+                val visibility = draft?.visibility?.uppercase()
+                    ?.ifBlank { baselineVisibility }
+                    ?: baselineVisibility
+                val attachments = draft?.attachments.orEmpty().map { attachment ->
+                    val inFlight = attachment.status == DraftAttachmentStatus.UPLOADING ||
+                        attachment.status == DraftAttachmentStatus.PENDING
+                    if (
+                        inFlight &&
+                        !uploadService.isUploading(accountKey, draftKey, attachment.id)
+                    ) {
+                        attachment.copy(
+                            status = DraftAttachmentStatus.FAILED,
+                            error = if (attachment.localPath != null) {
+                                "上传已中断，请重试"
+                            } else {
+                                "上传失败，请重试"
+                            },
+                        )
+                    } else {
+                        attachment
+                    }
+                }
+                val repairedDraft = draft?.let { current ->
+                    if (current.attachments != attachments) {
+                        drafts.saveDraft(current.copy(attachments = attachments))
+                    } else {
+                        current
+                    }
+                }
+                val tags = runCatching {
+                    localStore.getAllForAccount(accountKey)
+                        .flatMap { it.toUiModel(serverUrl, currentUserResource).tags }
+                        .distinct()
+                        .sorted()
+                }.getOrDefault(emptyList())
+                val existingAttachments = existing
+                    ?.toUiModel(serverUrl, currentUserResource)
+                    ?.attachments
+                    .orEmpty()
+                val baseUpdate = draft?.baseUpdateTimeEpochMs?.takeIf { it > 0L }
+                    ?: existing?.updateTimeEpochMs
+                    ?: 0L
+                EditorUiState(
+                    loading = false,
+                    isNew = isNew,
+                    content = content,
+                    visibility = visibility,
+                    attachments = attachments,
+                    existingAttachments = existingAttachments,
+                    availableTags = tags,
+                    baseUpdateTimeEpochMs = baseUpdate,
+                    baselineContent = baselineContent,
+                    baselineVisibility = baselineVisibility,
+                    isDirty = isEditorDirty(
+                        isNew = isNew,
+                        content = content,
+                        visibility = visibility,
+                        hasNewAttachments = attachments.isNotEmpty(),
+                        baselineContent = baselineContent,
+                        baselineVisibility = baselineVisibility,
+                    ),
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+        loaded = true
+        if (loadedState == null) {
+            _state.update { it.copy(loading = false, shouldExit = true) }
+            _messages.tryEmit("笔记不存在或已被删除")
+            return
+        }
+        _state.value = loadedState
+    }
+
+    fun onContentChanged(content: String) {
+        val current = _state.value
+        if (!loaded || current.loading || current.isSaving) return
+        if (content == current.content) return
+        val updated = current.copy(content = content)
+        _state.value = updated.withDerivedDirty()
+        scheduleAutosave()
+    }
+
+    fun onVisibilitySelected(visibility: String) {
+        val current = _state.value
+        if (!loaded || current.loading || current.isSaving) return
+        val normalized = visibility.uppercase()
+        if (normalized == current.visibility) return
+        val updated = current.copy(visibility = normalized)
+        _state.value = updated.withDerivedDirty()
+        scheduleAutosave()
+    }
+
+    private fun scheduleAutosave() {
+        autosaveJob?.cancel()
+        autosaveJob = viewModelScope.launch {
+            delay(AUTOSAVE_DELAY_MS)
+            runCatching { persistDraft() }
+        }
+    }
+
+    fun flushDraft() {
+        if (!loaded) return
+        autosaveJob?.cancel()
+        viewModelScope.launch {
+            runCatching { persistDraft() }
+        }
+    }
+
+    private fun flushThen(after: () -> Unit) {
+        if (!loaded) {
+            after()
+            return
+        }
+        autosaveJob?.cancel()
+        viewModelScope.launch {
+            runCatching { persistDraft() }
+            after()
+        }
+    }
+
+    private suspend fun persistDraft(): EditorDraft? {
+        val snapshot = _state.value
+        if (snapshot.loading) return null
+        val result = withContext(Dispatchers.IO) {
+            if (!snapshot.isDirty) {
+                val current = drafts.getDraft(accountKey, draftKey)
+                if (current != null) {
+                    drafts.deleteDraft(accountKey, draftKey)
+                    current.attachments.forEach { fileStore.delete(it.localPath) }
+                }
+                return@withContext null
+            }
+            val now = System.currentTimeMillis()
+            val fallback = EditorDraft(
+                accountKey = accountKey,
+                draftKey = draftKey,
+                targetMemoName = targetMemoName,
+                content = snapshot.content,
+                visibility = snapshot.visibility,
+                attachments = emptyList(),
+                baseUpdateTimeEpochMs = snapshot.baseUpdateTimeEpochMs,
+                updatedAtMs = now,
+            )
+            drafts.updateContent(
+                accountKey = accountKey,
+                draftKey = draftKey,
+                targetMemoName = targetMemoName,
+                fallback = fallback,
+                content = snapshot.content,
+                visibility = snapshot.visibility,
+                baseUpdateTimeEpochMs = snapshot.baseUpdateTimeEpochMs,
+                updatedAtMs = now,
+            )
+        }
+        if (result != null) {
+            _state.update { current ->
+                if (current.isSaving) {
+                    current
+                } else {
+                    current.copy(attachments = result.attachments).withDerivedDirty()
+                }
+            }
+        }
+        return result
+    }
+
+    fun addAttachment(uri: Uri) {
+        val current = _state.value
+        if (!loaded || current.loading || current.isSaving) return
+        viewModelScope.launch {
+            val imported = fileStore.importUri(uri)
+            val file = imported.getOrNull()
+            if (file == null) {
+                val error = imported.exceptionOrNull()
+                val message = if (error is AttachmentTooLargeException) {
+                    "附件超过大小上限（16 MB）"
+                } else {
+                    "无法读取所选文件"
+                }
+                _messages.tryEmit(message)
+                return@launch
+            }
+            val attachment = DraftAttachment(
+                id = UUID.randomUUID().toString(),
+                filename = sanitizeAttachmentFilename(file.filename),
+                mimeType = file.mimeType,
+                sizeBytes = file.sizeBytes,
+                localPath = file.path,
+                status = DraftAttachmentStatus.PENDING,
+            )
+            val snapshot = _state.value
+            val fallback = EditorDraft(
+                accountKey = accountKey,
+                draftKey = draftKey,
+                targetMemoName = targetMemoName,
+                content = snapshot.content,
+                visibility = snapshot.visibility,
+                baseUpdateTimeEpochMs = snapshot.baseUpdateTimeEpochMs,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            val saved = try {
+                withContext(Dispatchers.IO) {
+                    drafts.addAttachment(
+                        accountKey = accountKey,
+                        draftKey = draftKey,
+                        targetMemoName = targetMemoName,
+                        fallback = fallback,
+                        attachment = attachment,
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                }
+            } catch (_: Exception) {
+                fileStore.delete(file.path)
+                _messages.tryEmit("无法保存附件草稿")
+                return@launch
+            }
+            _state.update { state ->
+                state.copy(
+                    attachments = saved.attachments,
+                    isDirty = true,
+                )
+            }
+            submitUpload(attachment)
+        }
+    }
+
+    private fun submitUpload(attachment: DraftAttachment) {
+        _state.update { current ->
+            current.copy(
+                attachments = current.attachments.map { item ->
+                    if (item.id == attachment.id) {
+                        item.copy(status = DraftAttachmentStatus.UPLOADING, error = null)
+                    } else {
+                        item
+                    }
+                },
+            )
+        }
+        val client = clientProvider()
+        if (client == null) {
+            markAttachmentFailed(attachment.id, "尚未连接服务器")
+            return
+        }
+        val job = uploadService.submitUpload(
+            accountKey = accountKey,
+            draftKey = draftKey,
+            attachment = attachment,
+            memoName = targetMemoName,
+            client = client,
+            onEvent = { event ->
+                viewModelScope.launch { handleUploadEvent(event) }
+            },
+        )
+        if (job == null && !uploadService.isUploading(accountKey, draftKey, attachment.id)) {
+            markAttachmentFailed(attachment.id, "当前会话已结束，无法上传附件")
+        }
+    }
+
+    private fun markAttachmentFailed(attachmentId: String, message: String) {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                runCatching {
+                    drafts.updateAttachment(
+                        accountKey,
+                        draftKey,
+                        attachmentId,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ) { it.copy(status = DraftAttachmentStatus.FAILED, error = message) }
+                }.getOrNull()
+            }
+            _state.update { current ->
+                val attachments = updated?.attachments ?: current.attachments.map { attachment ->
+                    if (attachment.id == attachmentId) {
+                        attachment.copy(status = DraftAttachmentStatus.FAILED, error = message)
+                    } else {
+                        attachment
+                    }
+                }
+                current.copy(
+                    attachments = attachments,
+                    progressById = current.progressById - attachmentId,
+                ).withDerivedDirty()
+            }
+        }
+    }
+
+    private suspend fun handleUploadEvent(event: AttachmentUploadEvent) {
+        val attachments = event.draft?.attachments ?: withContext(Dispatchers.IO) {
+            runCatching { drafts.getDraft(accountKey, draftKey)?.attachments }.getOrNull()
+        } ?: _state.value.attachments.map { attachment ->
+            if (attachment.id == event.attachmentId) {
+                attachment.copy(
+                    status = if (event.success) {
+                        DraftAttachmentStatus.UPLOADED
+                    } else {
+                        DraftAttachmentStatus.FAILED
+                    },
+                    error = event.error,
+                )
+            } else {
+                attachment
+            }
+        }
+        _state.update { current ->
+            val progress = if (event.success) {
+                current.progressById + (event.attachmentId to 1f)
+            } else {
+                current.progressById - event.attachmentId
+            }
+            current.copy(
+                attachments = attachments,
+                progressById = progress,
+            ).withDerivedDirty()
+        }
+    }
+
+    fun retryUpload(attachmentId: String) {
+        val current = _state.value
+        if (!loaded || current.loading || current.isSaving) return
+        val attachment = current.attachments.firstOrNull { it.id == attachmentId } ?: return
+        if (attachment.uploaded || attachment.localPath.isNullOrBlank()) return
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                runCatching {
+                    drafts.updateAttachment(
+                        accountKey,
+                        draftKey,
+                        attachmentId,
+                        updatedAtMs = System.currentTimeMillis(),
+                    ) { it.copy(status = DraftAttachmentStatus.UPLOADING, error = null) }
+                }.getOrNull()
+            }
+            if (updated != null) {
+                _state.update { state ->
+                    state.copy(
+                        attachments = updated.attachments,
+                        progressById = state.progressById + (attachmentId to 0f),
+                    )
+                }
+            }
+            submitUpload(attachment.copy(status = DraftAttachmentStatus.PENDING, error = null))
+        }
+    }
+
+    fun removeAttachment(attachmentId: String) {
+        val current = _state.value
+        if (!loaded || current.loading || current.isSaving) return
+        val attachment = current.attachments.firstOrNull { it.id == attachmentId } ?: return
+        if (!isNew && attachment.uploaded) {
+            // Uploaded files on an existing memo are already linked server-side.
+            _messages.tryEmit("已有笔记的已上传附件不能在此移除")
+            return
+        }
+        uploadService.cancelUpload(accountKey, draftKey, attachmentId)
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                fileStore.delete(attachment.localPath)
+                runCatching {
+                    drafts.removeAttachment(
+                        accountKey,
+                        draftKey,
+                        attachmentId,
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                }.getOrNull()
+            }
+            _state.update { state ->
+                val attachments = updated?.attachments
+                    ?: state.attachments.filterNot { it.id == attachmentId }
+                state.copy(
+                    attachments = attachments,
+                    progressById = state.progressById - attachmentId,
+                ).withDerivedDirty()
+            }
+            scheduleAutosave()
+        }
+    }
+
+    fun onBackRequested() {
+        val current = _state.value
+        if (current.loading) return
+        if (current.isSaving) {
+            _messages.tryEmit("正在保存，请稍候")
+            return
+        }
+        if (current.isDirty) {
+            flushThen {
+                _state.update { it.copy(showDiscardDialog = true) }
+            }
+        } else {
+            flushThen {
+                _state.update { it.copy(shouldExit = true) }
+            }
+        }
+    }
+
+    fun dismissDiscardDialog() {
+        _state.update { it.copy(showDiscardDialog = false) }
+    }
+
+    fun confirmDiscardAndExit() {
+        discardAndExit()
+    }
+
+    fun dismissConflict() {
+        _state.update { it.copy(conflict = null) }
+    }
+
+    fun overwriteConflict() {
+        _state.update { it.copy(conflict = null) }
+        save(forceOverwrite = true)
+    }
+
+    fun discardAfterConflict() {
+        discardAndExit()
+    }
+
+    fun save(forceOverwrite: Boolean = false) {
+        val current = _state.value
+        if (!loaded || current.loading || current.isSaving) return
+        if (current.attachments.any {
+                it.status == DraftAttachmentStatus.UPLOADING ||
+                    it.status == DraftAttachmentStatus.PENDING
+            }
+        ) {
+            _messages.tryEmit("附件仍在上传，请稍候")
+            return
+        }
+        if (current.attachments.any { !it.uploaded }) {
+            _messages.tryEmit("有附件尚未上传成功，请重试或移除")
+            return
+        }
+        val trimmed = current.content.trim()
+        if (trimmed.isEmpty() && (!isNew || current.attachments.none { it.uploaded })) {
+            _messages.tryEmit("笔记内容不能为空")
+            return
+        }
+        val client = clientProvider()
+        if (client == null) {
+            _messages.tryEmit("尚未连接服务器")
+            return
+        }
+        autosaveJob?.cancel()
+        _state.update { it.copy(isSaving = true, conflict = null) }
+        viewModelScope.launch {
+            val savedDraft = try {
+                persistDraft()
+            } catch (_: Exception) {
+                null
+            }
+            if (_state.value.isDirty && savedDraft == null) {
+                _state.update { it.copy(isSaving = false) }
+                _messages.tryEmit("无法保存本地草稿，请重试")
+                return@launch
+            }
+            val submitted = savedDraft
+                ?: withContext(Dispatchers.IO) {
+                    runCatching { drafts.getDraft(accountKey, draftKey) }.getOrNull()
+                }
+                ?: EditorDraft(
+                    accountKey = accountKey,
+                    draftKey = draftKey,
+                    targetMemoName = targetMemoName,
+                    content = current.content,
+                    visibility = current.visibility,
+                    attachments = current.attachments,
+                    baseUpdateTimeEpochMs = current.baseUpdateTimeEpochMs,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            val uploaded = submitted.attachments
+                .filter { it.uploaded }
+                .mapNotNull { it.attachment }
+            val onResult: (MemoMutationResult) -> Unit = { result ->
+                viewModelScope.launch { handleSaveResult(result) }
+            }
+            if (isNew) {
+                mutationService.submitCreate(
+                    accountKey = accountKey,
+                    draftKey = draftKey,
+                    content = current.content,
+                    visibility = current.visibility,
+                    attachments = uploaded,
+                    submittedDraft = submitted,
+                    client = client,
+                    onResult = onResult,
+                )
+            } else {
+                mutationService.submitSaveEdit(
+                    accountKey = accountKey,
+                    name = targetMemoName ?: return@launch,
+                    currentUserResource = currentUserResource,
+                    content = current.content,
+                    visibility = current.visibility,
+                    baseUpdateTimeEpochMs = current.baseUpdateTimeEpochMs,
+                    forceOverwrite = forceOverwrite,
+                    submittedDraft = submitted,
+                    client = client,
+                    onResult = onResult,
+                )
+            }
+        }
+    }
+
+    private fun handleSaveResult(result: MemoMutationResult) {
+        when (result) {
+            is MemoMutationResult.Success -> {
+                _state.update { it.copy(isSaving = false, shouldExit = true) }
+            }
+            is MemoMutationResult.Conflict -> {
+                _state.update { it.copy(isSaving = false, conflict = result.latest) }
+            }
+            is MemoMutationResult.Unknown -> {
+                _state.update { it.copy(isSaving = false) }
+                _messages.tryEmit(result.message)
+            }
+            is MemoMutationResult.Failure -> {
+                _state.update { it.copy(isSaving = false) }
+                _messages.tryEmit(result.message)
+            }
+        }
+    }
+
+    private fun discardAndExit() {
+        val current = _state.value
+        autosaveJob?.cancel()
+        current.attachments.forEach { attachment ->
+            uploadService.cancelUpload(accountKey, draftKey, attachment.id)
+        }
+        _state.update { it.copy(showDiscardDialog = false, conflict = null) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val stored = runCatching { drafts.getDraft(accountKey, draftKey) }.getOrNull()
+                runCatching { drafts.deleteDraft(accountKey, draftKey) }
+                stored?.attachments?.forEach { fileStore.delete(it.localPath) }
+                current.attachments.forEach { fileStore.delete(it.localPath) }
+            }
+            _state.update { it.copy(shouldExit = true) }
+        }
+    }
+
+    private fun EditorUiState.withDerivedDirty(): EditorUiState = copy(
+        isDirty = isEditorDirty(
+            isNew = isNew,
+            content = content,
+            visibility = visibility,
+            hasNewAttachments = attachments.isNotEmpty(),
+            baselineContent = baselineContent,
+            baselineVisibility = baselineVisibility,
+        ),
+    )
+
+    companion object {
+        const val AUTOSAVE_DELAY_MS = 300L
+
+        fun factory(
+            accountKey: String,
+            serverUrl: String,
+            currentUserResource: String,
+            name: String?,
+            localStore: MemoLocalStore,
+            drafts: EditorDraftRepository,
+            fileStore: AttachmentFileStore,
+            mutationService: MemoMutationService,
+            uploadService: AttachmentUploadService,
+            clientProvider: () -> MemosApiClient?,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                EditorViewModel(
+                    accountKey = accountKey,
+                    serverUrl = serverUrl,
+                    currentUserResource = currentUserResource,
+                    targetMemoName = name,
+                    localStore = localStore,
+                    drafts = drafts,
+                    fileStore = fileStore,
+                    mutationService = mutationService,
+                    uploadService = uploadService,
+                    clientProvider = clientProvider,
+                )
+            }
+        }
+    }
+}

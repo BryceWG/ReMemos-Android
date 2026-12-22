@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
+import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.LogoutResult
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AppThemeMode
@@ -56,8 +57,11 @@ fun AppShell(
     onMonetEnabledChange: (Boolean) -> Unit,
     account: AccountInfo,
     notesViewModel: NotesViewModel,
+    drafts: EditorDraftRepository,
     onLogout: suspend () -> LogoutResult,
     onOpenDetail: (String) -> Unit,
+    onOpenEditor: (String) -> Unit,
+    onNewMemo: () -> Unit,
 ) {
     val destinations = remember { ShellDestination.entries }
     val pagerState = rememberPagerState(pageCount = { destinations.size })
@@ -114,6 +118,8 @@ fun AppShell(
                         ShellDestination.Notes -> NotesPage(
                             viewModel = notesViewModel,
                             onOpenDetail = onOpenDetail,
+                            onOpenEditor = onOpenEditor,
+                            onNewMemo = onNewMemo,
                             contentPadding = pageContentPadding,
                         )
                         ShellDestination.Calendar -> CalendarPage(contentPadding = pageContentPadding)
@@ -123,6 +129,7 @@ fun AppShell(
                             onThemeModeChange = onThemeModeChange,
                             onMonetEnabledChange = onMonetEnabledChange,
                             account = account,
+                            drafts = drafts,
                             onLogout = onLogout,
                             contentPadding = pageContentPadding,
                         )

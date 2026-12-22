@@ -40,6 +40,8 @@ import com.brycewg.rememos.data.repository.SyncFailureKind
 import com.brycewg.rememos.domain.model.formatMemoDate
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.FloatingActionButton
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -48,6 +50,9 @@ import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -59,6 +64,8 @@ import java.time.format.DateTimeFormatter
 fun NotesPage(
     viewModel: NotesViewModel,
     onOpenDetail: (String) -> Unit,
+    onOpenEditor: (String) -> Unit,
+    onNewMemo: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -90,8 +97,9 @@ fun NotesPage(
             layout.totalItemsCount > 0 && lastVisible >= layout.totalItemsCount - 5
         }
     }
-    LaunchedEffect(nearListEnd, uiState.memos.size, uiState.visibleLimit) {
+    LaunchedEffect(nearListEnd, uiState.memos.size, uiState.visibleLimit, uiState.isArchivedView) {
         if (
+            !uiState.isArchivedView &&
             nearListEnd &&
             uiState.memos.isNotEmpty() &&
             uiState.memos.size >= uiState.visibleLimit &&
@@ -101,14 +109,29 @@ fun NotesPage(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MiuixTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(state = snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = stringResource(R.string.notes_title),
+                title = stringResource(
+                    if (uiState.isArchivedView) R.string.notes_archived_title else R.string.notes_title,
+                ),
                 scrollBehavior = scrollBehavior,
+                actions = {
+                    TextButton(
+                        text = stringResource(
+                            if (uiState.isArchivedView) {
+                                R.string.notes_all_entry
+                            } else {
+                                R.string.notes_archived_entry
+                            },
+                        ),
+                        onClick = viewModel::toggleArchivedView,
+                    )
+                },
             )
         },
     ) { innerPadding ->
@@ -155,6 +178,7 @@ fun NotesPage(
                                 lightboxMemoName = memo.name
                                 lightboxIndex = index
                             },
+                            onEdit = { onOpenEditor(memo.name) },
                             onClick = { onOpenDetail(memo.name) },
                         )
                     }
@@ -168,10 +192,29 @@ fun NotesPage(
                             )
                             uiState.isLoading || uiState.lastSyncedAtEpochMs == null ->
                                 NotesLoadingState()
-                            else -> NotesEmptyState()
+                            else -> NotesEmptyState(isArchived = uiState.isArchivedView)
                         }
                     }
                 }
+            }
+        }
+    }
+
+        if (!uiState.isArchivedView) {
+            FloatingActionButton(
+                onClick = onNewMemo,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(
+                        end = 16.dp,
+                        bottom = contentPadding.calculateBottomPadding() + 8.dp,
+                    ),
+            ) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                    contentDescription = stringResource(R.string.notes_new_memo),
+                    tint = MiuixTheme.colorScheme.onPrimary,
+                )
             }
         }
     }
@@ -244,6 +287,7 @@ private fun MemoCard(
     onToggleExpanded: () -> Unit,
     onTaskClick: (line: Int, checked: Boolean) -> Unit,
     onOpenImage: (List<MemoAttachmentUiModel>, Int) -> Unit,
+    onEdit: () -> Unit,
     onClick: () -> Unit,
 ) {
     val images = remember(memo.attachments) { memo.attachments.filter { it.isImage } }
@@ -322,11 +366,24 @@ private fun MemoCard(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(
-            text = memoMetaLine(memo),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = memoMetaLine(memo),
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.weight(1f),
+            )
+            if (memo.canModify) {
+                TextButton(
+                    text = stringResource(R.string.notes_edit),
+                    onClick = onEdit,
+                )
+            }
+        }
     }
 }
 
@@ -349,7 +406,7 @@ private fun NotesLoadingState() {
 }
 
 @Composable
-private fun NotesEmptyState() {
+private fun NotesEmptyState(isArchived: Boolean = false) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -358,12 +415,16 @@ private fun NotesEmptyState() {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = stringResource(R.string.notes_empty_title),
+            text = stringResource(
+                if (isArchived) R.string.notes_empty_archived_title else R.string.notes_empty_title,
+            ),
             style = MiuixTheme.textStyles.title3,
             color = MiuixTheme.colorScheme.onSurface,
         )
         Text(
-            text = stringResource(R.string.notes_empty_summary),
+            text = stringResource(
+                if (isArchived) R.string.notes_empty_archived_summary else R.string.notes_empty_summary,
+            ),
             style = MiuixTheme.textStyles.body2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
