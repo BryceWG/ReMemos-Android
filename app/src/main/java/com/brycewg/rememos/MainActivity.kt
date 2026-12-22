@@ -24,6 +24,7 @@ import com.brycewg.rememos.data.local.prefs.AppPreferences
 import com.brycewg.rememos.data.local.prefs.UserPreferences
 import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.data.repository.AttachmentUploadService
+import com.brycewg.rememos.data.repository.MemoBatchService
 import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoSyncManager
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
             val fileStore = remember { GlobalContext.get().get<AttachmentFileStore>() }
             val mutationService = remember { GlobalContext.get().get<MemoMutationService>() }
             val uploadService = remember { GlobalContext.get().get<AttachmentUploadService>() }
+            val batchService = remember { GlobalContext.get().get<MemoBatchService>() }
             val scope = rememberCoroutineScope()
             val storedPreferences by appPreferences.preferences.collectAsStateWithLifecycle(
                 initialValue = null as UserPreferences?,
@@ -71,6 +73,8 @@ class MainActivity : ComponentActivity() {
                 ReMemosTheme(preferences = themePreferences) {
                     SystemBarAppearance()
                     AppRoot(
+                        appPreferences = appPreferences,
+                        batchService = batchService,
                         themePreferences = themePreferences,
                         onThemeModeChange = { mode ->
                             scope.launch { appPreferences.setThemeMode(mode) }

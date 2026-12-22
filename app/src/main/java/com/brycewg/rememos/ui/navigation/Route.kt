@@ -21,4 +21,8 @@ sealed interface Route : NavKey {
     @Serializable
     @SerialName("editor")
     data class Editor(val name: String? = null) : Route
+
+    @Serializable
+    @SerialName("search")
+    data object Search : Route
 }

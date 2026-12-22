@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AppThemeMode
+import com.brycewg.rememos.domain.model.MemoSortField
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -24,6 +25,8 @@ data class UserPreferences(
     val themeMode: AppThemeMode = AppThemeMode.FollowSystem,
     val monetEnabled: Boolean = false,
     val account: AccountInfo? = null,
+    val memoSortField: MemoSortField = MemoSortField.CREATE_TIME,
+    val memoSortDescending: Boolean = true,
 )
 
 /** Result of reading persisted account metadata without swallowing transient storage errors. */
@@ -57,6 +60,8 @@ class AppPreferences(
                 themeMode = parseThemeMode(prefs[KEY_THEME_MODE]),
                 monetEnabled = prefs[KEY_MONET_ENABLED] ?: false,
                 account = account,
+                memoSortField = MemoSortField.fromStorage(prefs[KEY_MEMO_SORT_FIELD]),
+                memoSortDescending = prefs[KEY_MEMO_SORT_DESCENDING] ?: true,
             )
         }
 
@@ -66,6 +71,13 @@ class AppPreferences(
 
     suspend fun setMonetEnabled(enabled: Boolean) {
         dataStore.edit { prefs -> prefs[KEY_MONET_ENABLED] = enabled }
+    }
+
+    suspend fun setMemoSort(field: MemoSortField, descending: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MEMO_SORT_FIELD] = field.storageKey
+            prefs[KEY_MEMO_SORT_DESCENDING] = descending
+        }
     }
 
     /**
@@ -162,6 +174,10 @@ class AppPreferences(
 
         val KEY_THEME_MODE = stringPreferencesKey(KEY_THEME_MODE_NAME)
         val KEY_MONET_ENABLED = booleanPreferencesKey(KEY_MONET_ENABLED_NAME)
+        const val KEY_MEMO_SORT_FIELD_NAME = "memo_sort_field"
+        const val KEY_MEMO_SORT_DESCENDING_NAME = "memo_sort_descending"
+        val KEY_MEMO_SORT_FIELD = stringPreferencesKey(KEY_MEMO_SORT_FIELD_NAME)
+        val KEY_MEMO_SORT_DESCENDING = booleanPreferencesKey(KEY_MEMO_SORT_DESCENDING_NAME)
         val KEY_SERVER_URL = stringPreferencesKey(KEY_SERVER_URL_NAME)
         val KEY_USERNAME = stringPreferencesKey(KEY_USERNAME_NAME)
         val KEY_DISPLAY_NAME = stringPreferencesKey(KEY_DISPLAY_NAME_NAME)

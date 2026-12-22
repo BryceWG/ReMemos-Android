@@ -3,6 +3,7 @@ package com.brycewg.rememos.data.repository
 import com.brycewg.rememos.data.local.MemoEntity
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.local.RoomMemoLocalStore
+import com.brycewg.rememos.data.mapper.withUpdatedContent
 import com.brycewg.rememos.data.mapper.toMemoEntity
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.remote.memos.MemosResult
@@ -126,8 +127,7 @@ class MemoTaskToggleService(
         val baseContent = before.content
         val updatedContent = toggleTaskLine(baseContent, line, checked)
         if (updatedContent == baseContent) return TaskToggleOutcome.NoChange
-        val optimistic = before.copy(
-            content = updatedContent,
+        val optimistic = before.withUpdatedContent(updatedContent).copy(
             updateTimeEpochMs = now(),
             syncStatus = RoomMemoLocalStore.SYNC_STATUS_PENDING,
         )

@@ -6,6 +6,8 @@ import com.brycewg.rememos.data.remote.memos.MemoDto
 import com.brycewg.rememos.data.remote.memos.MemosState
 import com.brycewg.rememos.data.remote.memos.MemosVisibility
 import com.brycewg.rememos.data.remote.memos.memosJson
+import com.brycewg.rememos.domain.model.extractTags
+import com.brycewg.rememos.domain.model.memoHasIncompleteTask
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import java.time.Instant
@@ -77,5 +79,22 @@ fun MemoDto.toMemoEntity(
         updateTimeEpochMs = updateMs,
         displayTimeEpochMs = displayMs,
         syncStatus = "SYNCED",
+        hasUncheckedTasks = memoHasIncompleteTask(content),
+    )
+}
+
+/** Updates a local memo's content and derived search/task fields while preserving its identity. */
+fun MemoEntity.withUpdatedContent(content: String): MemoEntity {
+    val explicitTags = try {
+        memosJson.decodeFromString(ListSerializer(String.serializer()), tagsJson)
+    } catch (_: Exception) {
+        emptyList()
+    }
+    val tags = extractTags(explicitTags, content)
+    val encodedTags = memosJson.encodeToString(ListSerializer(String.serializer()), tags)
+    return copy(
+        content = content,
+        tagsJson = encodedTags,
+        hasUncheckedTasks = memoHasIncompleteTask(content),
     )
 }

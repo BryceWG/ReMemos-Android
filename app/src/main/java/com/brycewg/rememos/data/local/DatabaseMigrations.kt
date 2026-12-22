@@ -121,7 +121,34 @@ val MIGRATION_2_3: Migration = Migration(2, 3) { connection ->
     )
 }
 
-fun rememosDatabaseMigrations(): Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+
+/**
+ * v3 -> v4: standalone FTS5 trigram search index and derived unchecked-task flag used by the
+ * local list filters. Existing memos are backfilled without dropping any rows.
+ */
+val MIGRATION_3_4: Migration = Migration(3, 4) { connection ->
+    connection.execSql(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS `memos_fts` USING FTS5(
+            `accountKey`, `name`, `content`, `tagsJson`, tokenize='trigram'
+        )
+        """.trimIndent(),
+    )
+    connection.execSql(
+        """
+        INSERT INTO `memos_fts` (`accountKey`, `name`, `content`, `tagsJson`)
+        SELECT `accountKey`, `name`, `content`, `tagsJson` FROM `memos`
+        """.trimIndent(),
+    )
+    connection.execSql(
+        "ALTER TABLE `memos` ADD COLUMN `hasUncheckedTasks` INTEGER NOT NULL DEFAULT 0",
+    )
+    connection.execSql(
+        "UPDATE `memos` SET `hasUncheckedTasks` = CASE WHEN `content` LIKE '%[ ]%' THEN 1 ELSE 0 END",
+    )
+}
+
+fun rememosDatabaseMigrations(): Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
 private fun SQLiteConnection.execSql(sql: String) {
     val statement = prepare(sql)

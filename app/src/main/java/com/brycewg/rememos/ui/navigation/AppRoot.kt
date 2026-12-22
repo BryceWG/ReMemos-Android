@@ -14,8 +14,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.brycewg.rememos.data.attachments.AttachmentFileStore
 import com.brycewg.rememos.data.local.MemoLocalStore
+import com.brycewg.rememos.data.local.prefs.AppPreferences
 import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.data.repository.AttachmentUploadService
+import com.brycewg.rememos.data.repository.MemoBatchService
 import com.brycewg.rememos.data.repository.AuthState
 import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.MemoMutationService
@@ -28,6 +30,7 @@ import com.brycewg.rememos.ui.editor.EditorPage
 import com.brycewg.rememos.ui.login.LoginPage
 import com.brycewg.rememos.ui.notes.DetailPage
 import com.brycewg.rememos.ui.notes.NotesViewModel
+import com.brycewg.rememos.ui.search.SearchPage
 import com.brycewg.rememos.ui.shell.AppShell
 import com.brycewg.rememos.ui.theme.ThemePreferences
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
@@ -36,6 +39,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun AppRoot(
+    appPreferences: AppPreferences,
+    batchService: MemoBatchService,
     themePreferences: ThemePreferences,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onMonetEnabledChange: (Boolean) -> Unit,
@@ -96,6 +101,8 @@ fun AppRoot(
                 localStore = memoLocalStore,
                 syncManager = syncManager,
                 taskToggleService = taskToggleService,
+                batchService = batchService,
+                preferences = appPreferences,
                 clientProvider = { accountRepository.currentClient() },
             ),
         )
@@ -124,6 +131,8 @@ fun AppRoot(
                 onMonetEnabledChange = onMonetEnabledChange,
                 account = account,
                 notesViewModel = vm,
+                memoLocalStore = memoLocalStore,
+                clientProvider = { accountRepository.currentClient() },
                 drafts = drafts,
                 onLogout = { accountRepository.logout() },
                 onOpenDetail = { name ->
@@ -137,6 +146,9 @@ fun AppRoot(
                 onNewMemo = {
                     val next = Route.Editor(null)
                     if (next !in backStack) backStack.add(next)
+                },
+                onOpenSearch = {
+                    if (Route.Search !in backStack) backStack.add(Route.Search)
                 },
                 pendingMessage = pendingMessage,
                 onPendingMessageShown = { pendingMessage = null },
@@ -195,6 +207,26 @@ fun AppRoot(
                     uploadService = uploadService,
                     clientProvider = { accountRepository.currentClient() },
                     onBack = popBack,
+                )
+            }
+        }
+        entry<Route.Search> {
+            val account = (state as? AuthState.LoggedIn)?.account
+            if (account == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MiuixTheme.colorScheme.surface),
+                )
+            } else {
+                SearchPage(
+                    account = account,
+                    localStore = memoLocalStore,
+                    onBack = popBack,
+                    onOpenDetail = { name ->
+                        val next = Route.Detail(name)
+                        if (next !in backStack) backStack.add(next)
+                    },
                 )
             }
         }

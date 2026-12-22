@@ -19,6 +19,7 @@ data class MemoAttachmentUiModel(
     val sizeBytes: Long,
     val url: String,
     val isImage: Boolean,
+    val memoName: String = "",
 )
 
 @Immutable
@@ -56,16 +57,7 @@ fun MemoEntity.toUiModel(
         memosJson.decodeFromString(ListSerializer(AttachmentDto.serializer()), attachmentsJson)
     } catch (_: Exception) {
         emptyList()
-    }.map { attachment ->
-        MemoAttachmentUiModel(
-            name = attachment.name,
-            filename = attachment.filename.ifBlank { attachment.name.substringAfterLast('/') },
-            type = attachment.type,
-            sizeBytes = attachment.size.trim().toLongOrNull() ?: 0L,
-            url = attachmentUrl(baseUrl, attachment),
-            isImage = attachment.type.startsWith("image/", ignoreCase = true),
-        )
-    }
+    }.map { attachment -> attachment.toMemoAttachmentUiModel(baseUrl) }
     return MemoUiModel(
         accountKey = accountKey,
         name = name,
@@ -97,3 +89,15 @@ fun formatFileSize(bytes: Long): String {
     if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
     return String.format(Locale.US, "%.1f GB", mb / 1024.0)
 }
+
+
+fun AttachmentDto.toMemoAttachmentUiModel(baseUrl: String): MemoAttachmentUiModel =
+    MemoAttachmentUiModel(
+        name = name,
+        filename = filename.ifBlank { name.substringAfterLast('/') },
+        type = type,
+        sizeBytes = size.trim().toLongOrNull() ?: 0L,
+        url = attachmentUrl(baseUrl, this),
+        isImage = type.startsWith("image/", ignoreCase = true),
+        memoName = memo,
+    )

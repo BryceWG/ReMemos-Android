@@ -4,6 +4,7 @@ import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.local.MemoEntity
 import com.brycewg.rememos.data.local.RoomMemoLocalStore
 import com.brycewg.rememos.data.mapper.parseRfc3339ToEpochMs
+import com.brycewg.rememos.data.mapper.withUpdatedContent
 import com.brycewg.rememos.data.mapper.toMemoEntity
 import com.brycewg.rememos.data.remote.memos.AttachmentDto
 import com.brycewg.rememos.data.remote.memos.CreateMemoRequest
@@ -420,8 +421,7 @@ class MemoMutationService(
             markDraftUnknown(submittedDraft, false)
             return MemoMutationResult.Conflict(latestEntity)
         }
-        val optimistic = latestNow.copy(
-            content = trimmed,
+        val optimistic = latestNow.withUpdatedContent(trimmed).copy(
             visibility = newVisibility,
             syncStatus = RoomMemoLocalStore.SYNC_STATUS_PENDING,
         )
