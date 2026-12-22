@@ -5,11 +5,16 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.brycewg.rememos.data.local.ReMemosDatabase
+import com.brycewg.rememos.data.local.rememosDatabaseMigrations
+import com.brycewg.rememos.data.local.RoomMemoLocalStore
+import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.local.prefs.AppPreferences
 import com.brycewg.rememos.data.local.prefs.PatVault
 import com.brycewg.rememos.data.local.prefs.SecureVault
 import com.brycewg.rememos.data.local.prefs.rememosDataStore
 import com.brycewg.rememos.data.repository.AccountRepository
+import com.brycewg.rememos.data.repository.MemoSyncManager
+import com.brycewg.rememos.data.repository.SessionDataCleaner
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
@@ -17,7 +22,6 @@ val appModule = module {
     single<DataStore<Preferences>> { androidContext().rememosDataStore }
     single { AppPreferences(get()) }
     single<PatVault> { SecureVault(get()) }
-    single { AccountRepository(preferences = get(), secureVault = get()) }
 
     single<ReMemosDatabase> {
         Room.databaseBuilder(
@@ -26,8 +30,19 @@ val appModule = module {
             "rememos.db",
         )
             .setDriver(BundledSQLiteDriver())
+            .addMigrations(*rememosDatabaseMigrations())
             .build()
     }
     single { get<ReMemosDatabase>().memoDao() }
     single { get<ReMemosDatabase>().pendingOpDao() }
+    single<MemoLocalStore> { RoomMemoLocalStore(get()) }
+    single { MemoSyncManager(localStore = get()) }
+    single<SessionDataCleaner> { get<MemoSyncManager>() }
+    single {
+        AccountRepository(
+            preferences = get(),
+            secureVault = get(),
+            sessionData = get(),
+        )
+    }
 }

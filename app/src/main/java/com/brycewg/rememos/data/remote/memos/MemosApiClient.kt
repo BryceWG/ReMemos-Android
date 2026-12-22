@@ -284,11 +284,13 @@ class MemosApiClient(
         pinnedOnly: Boolean = false,
         hasIncompleteTasks: Boolean = false,
         hasAttachments: Boolean = false,
+        maxPages: Int = MAX_SYNC_PAGES,
     ): MemosResult<List<MemoDto>> {
         val memos = mutableListOf<MemoDto>()
         val seenTokens = mutableSetOf<String>()
+        val pageLimit = if (maxPages <= 0) MAX_SYNC_PAGES else maxPages
         var pageToken = ""
-        while (true) {
+        for (page in 0 until pageLimit) {
             val result = listMemos(
                 ListMemosOptions(
                     pageSize = pageSize,
@@ -305,7 +307,7 @@ class MemosApiClient(
             when (result) {
                 is MemosResult.Success -> {
                     memos += result.value.memos
-                    val next = result.value.nextPageToken
+                    val next = result.value.nextPageToken.trim()
                     if (next.isBlank()) return MemosResult.Success(memos)
                     if (!seenTokens.add(next)) {
                         return MemosResult.InvalidResponse("服务器返回了重复的分页标记")
@@ -315,6 +317,7 @@ class MemosApiClient(
                 else -> return errorResultFrom(result)
             }
         }
+        return MemosResult.InvalidResponse("服务器返回的分页超过上限")
     }
 
     suspend fun createMemo(request: CreateMemoRequest): MemosResult<MemoDto> {
@@ -693,6 +696,7 @@ class MemosApiClient(
     companion object {
         private const val MAX_REDIRECTS = 5
         private const val MAX_GET_RETRIES = 1
+        const val MAX_SYNC_PAGES = 200
         const val MAX_DOWNLOAD_BYTES = 16L * 1024L * 1024L
         private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
         private val AUTH_HEADER_PATTERN = Regex("(?i)(authorization\\s*[:=]\\s*)?bearer\\s+[^\\s,;]+")

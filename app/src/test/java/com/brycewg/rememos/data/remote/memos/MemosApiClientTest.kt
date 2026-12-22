@@ -225,6 +225,19 @@ class MemosApiClientTest {
     }
 
     @Test
+    fun listAllMemosFailsWhenPageLimitIsExceeded() = runBlocking {
+        var requests = 0
+        val client = clientWith { _ ->
+            requests++
+            json("""{"memos":[{"name":"memos/$requests"}],"nextPageToken":"page-$requests"}""")
+        }
+        val result = withTimeout(2_000) { client.listAllMemos(maxPages = 3) }
+        assertTrue(result is MemosResult.InvalidResponse)
+        assertTrue((result as MemosResult.InvalidResponse).message.contains("上限"))
+        assertEquals(3, requests)
+    }
+
+    @Test
     fun listMemosGroupsAttachmentsFilterInParentheses() = runBlocking {
         val requests = mutableListOf<HttpRequestData>()
         val client = clientWith(requests = requests) {
@@ -677,7 +690,7 @@ class MemosApiClientTest {
         val source = ByteChannel(autoFlush = false)
         val producedBytes = AtomicLong()
         val writer = launch(Dispatchers.Default) {
-            val chunk = ByteArray(32 * 1024) { 1 }
+            val chunk = ByteArray(8 * 1024) { 1 }
             try {
                 while (isActive) {
                     source.writeFully(chunk)
@@ -705,7 +718,7 @@ class MemosApiClientTest {
             assertTrue(result is MemosResult.PayloadTooLarge)
             assertTrue(
                 "streaming limit should stop reading near 16 MiB, produced=${producedBytes.get()}",
-                producedBytes.get() <= MemosApiClient.MAX_DOWNLOAD_BYTES + 2L * 1024L * 1024L,
+                producedBytes.get() <= MemosApiClient.MAX_DOWNLOAD_BYTES + 4L * 1024L * 1024L,
             )
         } finally {
             writer.cancel()

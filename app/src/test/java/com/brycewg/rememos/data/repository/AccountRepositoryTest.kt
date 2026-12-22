@@ -111,6 +111,7 @@ class AccountRepositoryTest {
         preferences: AppPreferences,
         vault: PatVault,
         clients: MutableList<MemosApiClient> = mutableListOf(),
+        sessionData: SessionDataCleaner = SessionDataCleaner { true },
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ): AccountRepository {
         val factory: (String, String) -> MemosApiClient = { serverUrl, token ->
@@ -121,7 +122,7 @@ class AccountRepositoryTest {
             }
             MemosApiClient(serverUrl, token, httpClient).also { clients += it }
         }
-        return AccountRepository(preferences, vault, factory)
+        return AccountRepository(preferences, vault, factory, sessionData)
     }
 
     @Test
@@ -418,5 +419,131 @@ class AccountRepositoryTest {
         val read = preferences.readAccount()
         assertTrue(read is AccountReadResult.Found)
         assertEquals(account, (read as AccountReadResult.Found).account)
+    }
+
+    @Test
+    fun loginClearsOldLocalDataBeforeCommittingAndRemovesCleanupMarker() = runBlocking {
+        val dataStore = FakeDataStore()
+        val preferences = AppPreferences(dataStore)
+        preferences.setLocalDataCleanupPending(true)
+        val vault = FakePatVault().apply { nextEncrypted = "enc-pat" }
+        var clearCalls = 0
+        val repository = repository(
+            preferences,
+            vault,
+            sessionData = SessionDataCleaner {
+                clearCalls++
+                true
+            },
+            handler = { jsonResponse(authMeJson())() },
+        )
+
+        val result = repository.login("https://memos.example.com", "token-123")
+
+        assertTrue(result is LoginResult.Success)
+        assertEquals(1, clearCalls)
+        assertEquals(AuthState.LoggedIn(account), repository.authState.value)
+        assertEquals(false, preferences.isLocalDataCleanupPending())
+        assertNotNull(dataStore.snapshot()[SecureVault.PAT_CIPHERTEXT_KEY])
+    }
+
+    @Test
+    fun loginFailsWhenOldLocalDataCleanupCannotComplete() = runBlocking {
+        val dataStore = FakeDataStore()
+        val preferences = AppPreferences(dataStore)
+        preferences.setLocalDataCleanupPending(true)
+        val updatesBefore = dataStore.successfulUpdates
+        val vault = FakePatVault()
+        val clients = mutableListOf<MemosApiClient>()
+        val repository = repository(
+            preferences,
+            vault,
+            clients = clients,
+            sessionData = SessionDataCleaner { false },
+            handler = { jsonResponse(authMeJson())() },
+        )
+
+        val result = repository.login("https://memos.example.com", "token-123")
+
+        assertTrue(result is LoginResult.Failure)
+        assertEquals(LoginFailureKind.StorageError, (result as LoginResult.Failure).kind)
+        assertEquals(updatesBefore, dataStore.successfulUpdates)
+        assertEquals(true, preferences.isLocalDataCleanupPending())
+        assertEquals(0, vault.encryptCalls)
+        assertNull(repository.currentClient())
+        assertEquals(1, clients.size)
+    }
+
+    @Test
+    fun logoutDataCleanupFailureMarksPendingAndNextLoginRetriesCleanup() = runBlocking {
+        val dataStore = FakeDataStore()
+        val preferences = AppPreferences(dataStore)
+        preferences.saveSession(account, "enc-pat")
+        val vault = FakePatVault().apply { loadResult = PatLoadResult.Available("token-123") }
+        var clearCalls = 0
+        var cleanupSucceeds = false
+        val repository = repository(
+            preferences,
+            vault,
+            sessionData = SessionDataCleaner {
+                clearCalls++
+                cleanupSucceeds
+            },
+            handler = { jsonResponse(authMeJson())() },
+        )
+        repository.restore()
+        assertEquals(AuthState.LoggedIn(account), repository.authState.value)
+
+        val logout = repository.logout()
+        assertEquals(LogoutResult.Success, logout)
+        assertEquals(1, clearCalls)
+        assertEquals(AuthState.LoggedOut, repository.authState.value)
+        assertNull(repository.currentClient())
+        assertEquals(true, preferences.isLocalDataCleanupPending())
+        assertEquals(AccountReadResult.Missing, preferences.readAccount())
+
+        cleanupSucceeds = true
+        val login = repository.login("https://memos.example.com", "token-123")
+        assertTrue(login is LoginResult.Success)
+        assertEquals(2, clearCalls)
+        assertEquals(false, preferences.isLocalDataCleanupPending())
+    }
+
+    @Test
+    fun restoreMissingSessionRetriesPendingLocalDataCleanup() = runBlocking {
+        val dataStore = FakeDataStore()
+        val preferences = AppPreferences(dataStore)
+        preferences.setLocalDataCleanupPending(true)
+        val vault = FakePatVault()
+        var clearCalls = 0
+        var cleanupSucceeds = false
+        val repository = repository(
+            preferences,
+            vault,
+            sessionData = SessionDataCleaner {
+                clearCalls++
+                cleanupSucceeds
+            },
+            handler = { error("restore must not make network calls") },
+        )
+
+        repository.restore()
+        assertEquals(AuthState.LoggedOut, repository.authState.value)
+        assertEquals(1, clearCalls)
+        assertEquals(true, preferences.isLocalDataCleanupPending())
+
+        cleanupSucceeds = true
+        val second = repository(
+            preferences,
+            vault,
+            sessionData = SessionDataCleaner {
+                clearCalls++
+                cleanupSucceeds
+            },
+            handler = { error("restore must not make network calls") },
+        )
+        second.restore()
+        assertEquals(2, clearCalls)
+        assertEquals(false, preferences.isLocalDataCleanupPending())
     }
 }

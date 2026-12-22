@@ -56,6 +56,7 @@ class AccountRepository(
     private val secureVault: PatVault,
     private val clientFactory: (serverUrl: String, token: String) -> MemosApiClient =
         { serverUrl, token -> MemosApiClient(serverUrl, token) },
+    private val sessionData: SessionDataCleaner = SessionDataCleaner { true },
 ) {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Loading)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
@@ -81,6 +82,7 @@ class AccountRepository(
             }
             AccountReadResult.Missing -> {
                 clearStoredSessionLocked()
+                completePendingLocalDataCleanupIfNeeded()
                 restoreCompleted = true
                 _authState.value = AuthState.LoggedOut
                 return@withLock
@@ -89,6 +91,7 @@ class AccountRepository(
         }
         if (account.serverUrl.isBlank() || account.username.isBlank()) {
             clearStoredSessionLocked()
+            completePendingLocalDataCleanupIfNeeded()
             restoreCompleted = true
             _authState.value = AuthState.LoggedOut
             return@withLock
@@ -99,6 +102,7 @@ class AccountRepository(
                 val token = pat.token.trim()
                 if (token.isBlank()) {
                     clearStoredSessionLocked()
+                    completePendingLocalDataCleanupIfNeeded()
                     restoreCompleted = true
                     _authState.value = AuthState.LoggedOut
                     return@withLock
@@ -110,6 +114,7 @@ class AccountRepository(
             }
             PatLoadResult.Missing, PatLoadResult.Corrupt -> {
                 clearStoredSessionLocked()
+                completePendingLocalDataCleanupIfNeeded()
                 restoreCompleted = true
                 _authState.value = AuthState.LoggedOut
             }
@@ -158,6 +163,18 @@ class AccountRepository(
                 displayName = user.displayName,
                 name = user.name,
             )
+            // Clear any previous account's local notes (and retry a failed logout cleanup)
+            // before the new session becomes visible. Queries are also account-scoped.
+            val localCleanupOk = try {
+                sessionData.cancelSyncAndClearAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (!localCleanupOk) {
+                return LoginResult.Failure(LoginFailureKind.StorageError)
+            }
             val encryptedPat = secureVault.encryptPat(token)
                 ?: return LoginResult.Failure(LoginFailureKind.StorageError)
 
@@ -187,7 +204,14 @@ class AccountRepository(
     suspend fun logout(): LogoutResult = mutex.withLock {
         try {
             withContext(NonCancellable) {
-                preferences.clearSession()
+                val dataCleared = try {
+                    sessionData.cancelSyncAndClearAll()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+                preferences.clearSession(dataCleanupPending = !dataCleared)
                 closeClientLocked()
                 restoreCompleted = true
                 _authState.value = AuthState.LoggedOut
@@ -196,7 +220,7 @@ class AccountRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Clearing failed: keep the in-memory session and client so the user can retry.
+            // Clearing credentials failed: keep the in-memory session and client so the user can retry.
             LogoutResult.StorageError
         }
     }
@@ -205,11 +229,30 @@ class AccountRepository(
 
     private suspend fun clearStoredSessionLocked() {
         try {
-            withContext(NonCancellable) { preferences.clearSession() }
+            withContext(NonCancellable) { preferences.clearSession(dataCleanupPending = null) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // Invalid session remains unusable; the next restore retries cleanup.
+        }
+    }
+
+    private suspend fun completePendingLocalDataCleanupIfNeeded() {
+        if (!preferences.isLocalDataCleanupPending()) return
+        val cleared = try {
+            sessionData.cancelSyncAndClearAll()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (!cleared) return
+        try {
+            preferences.setLocalDataCleanupPending(false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Marker stays set; the next login will attempt cleanup again before signing in.
         }
     }
 
