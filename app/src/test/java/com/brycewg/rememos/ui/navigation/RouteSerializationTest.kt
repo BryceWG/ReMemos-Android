@@ -12,6 +12,7 @@ class RouteSerializationTest {
     @Test
     fun allRoutesRoundTripThroughJson() {
         val stack: List<Route> = listOf(
+            Route.Login,
             Route.Shell,
             Route.Detail("memos/sample-1"),
             Route.Editor(null),
@@ -22,6 +23,7 @@ class RouteSerializationTest {
         val decoded = json.decodeFromString(ListSerializer(Route.serializer()), encoded)
 
         assertEquals(stack, decoded)
+        assertTrue(encoded.contains("\"type\":\"login\""))
         assertTrue(encoded.contains("\"type\":\"shell\""))
         assertTrue(encoded.contains("\"type\":\"detail\""))
         assertTrue(encoded.contains("\"type\":\"editor\""))

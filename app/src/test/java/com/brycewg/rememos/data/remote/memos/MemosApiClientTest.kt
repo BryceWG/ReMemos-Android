@@ -1,0 +1,440 @@
+package com.brycewg.rememos.data.remote.memos
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.HttpRequestData
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
+
+class MemosApiClientTest {
+    private val testToken = "memos_pat_unit_test_123"
+    private val baseServer = "https://memos.example.com"
+
+    private fun testHttpClient(engine: MockEngine): HttpClient = HttpClient(engine) {
+        expectSuccess = false
+        followRedirects = false
+        install(HttpTimeout) {
+            requestTimeoutMillis = 5_000
+            connectTimeoutMillis = 5_000
+            socketTimeoutMillis = 5_000
+        }
+    }
+
+    private fun clientWith(
+        requests: MutableList<HttpRequestData>? = null,
+        serverUrl: String = baseServer,
+        token: String = testToken,
+        handler: suspend MockRequestHandleScope.(HttpRequestData) -> io.ktor.client.request.HttpResponseData,
+    ): MemosApiClient {
+        val engine = MockEngine { request ->
+            requests?.add(request)
+            handler(request)
+        }
+        return MemosApiClient(serverUrl, token, testHttpClient(engine))
+    }
+
+    private fun MockRequestHandleScope.json(
+        body: String,
+        status: HttpStatusCode = HttpStatusCode.OK,
+    ) = respond(
+        content = body,
+        status = status,
+        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+    )
+
+    private fun HttpRequestData.bodyText(): String =
+        (body as? TextContent)?.text ?: ""
+
+    @Test
+    fun normalizesServerUrlsLikeDesktopClient() {
+        assertEquals("https://memos.example.com", normalizeServerUrl("memos.example.com"))
+        assertEquals("https://memos.example.com", normalizeServerUrl("  https://memos.example.com/  "))
+        assertEquals("https://memos.example.com", normalizeServerUrl("https://memos.example.com/api"))
+        assertEquals("https://memos.example.com", normalizeServerUrl("https://memos.example.com/api/v1/"))
+        assertEquals("https://memos.example.com", normalizeServerUrl("https://memos.example.com/api/v2//"))
+        assertEquals("https://memos.example.com/sub", normalizeServerUrl("https://memos.example.com/sub/api/v1"))
+        assertEquals("https://memos.example.com", normalizeServerUrl("https://memos.example.com?x=1#frag"))
+        assertEquals("https://memos.example.com/base", normalizeServerUrl("https://memos.example.com/base/?a=b#c"))
+        assertEquals("http://127.0.0.1:8080", normalizeServerUrl("http://127.0.0.1:8080/api/"))
+        assertEquals("http://example.com", normalizeServerUrl("HTTP://Example.COM/"))
+        assertEquals("https://memos.example.com:8443", normalizeServerUrl("memos.example.com:8443/"))
+        assertNull(normalizeServerUrl(""))
+        assertNull(normalizeServerUrl("   "))
+        assertNull(normalizeServerUrl("ftp://memos.example.com"))
+    }
+
+    @Test
+    fun authMeAcceptsWrappedUserAndIgnoresUnknownFields() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(
+            serverUrl = "memos.example.com/api/v1/",
+            requests = requests,
+        ) { request ->
+            json(
+                """
+                {
+                  "user": {
+                    "name": "users/1",
+                    "username": "alice",
+                    "displayName": "Alice",
+                    "email": "alice@example.com",
+                    "avatarUrl": "https://memos.example.com/avatar.png",
+                    "role": "USER",
+                    "unknownFutureField": {"nested": true}
+                  },
+                  "extra": "ignored"
+                }
+                """.trimIndent(),
+            )
+        }
+        val result = client.getCurrentUser()
+        assertTrue(result is MemosResult.Success)
+        val user = (result as MemosResult.Success).value
+        assertEquals("users/1", user.name)
+        assertEquals("alice", user.username)
+        assertEquals("Alice", user.displayName)
+        assertEquals("alice@example.com", user.email)
+        assertEquals("USER", user.role)
+        assertEquals(1, requests.size)
+        val request = requests.single()
+        assertEquals("https://memos.example.com/api/auth/me", request.url.toString())
+        assertEquals("Bearer $testToken", request.headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun authMeAcceptsDirectUserStructure() = runBlocking {
+        val client = clientWith {
+            json(
+                """
+                {
+                  "name": "users/2",
+                  "username": "bob",
+                  "displayName": "Bob",
+                  "email": "bob@example.com",
+                  "avatarUrl": "",
+                  "role": "ADMIN"
+                }
+                """.trimIndent(),
+            )
+        }
+        val result = client.getCurrentUser()
+        assertTrue(result is MemosResult.Success)
+        val user = (result as MemosResult.Success).value
+        assertEquals("users/2", user.name)
+        assertEquals("bob", user.username)
+        assertEquals("Bob", user.displayName)
+        assertEquals("ADMIN", user.role)
+    }
+
+    @Test
+    fun authMeRejectsMalformedOrIncompleteResponses() = runBlocking {
+        val invalidJson = clientWith { json("{not json") }
+        assertTrue(invalidJson.getCurrentUser() is MemosResult.InvalidResponse)
+
+        val arrayRoot = clientWith { json("[]") }
+        assertTrue(arrayRoot.getCurrentUser() is MemosResult.InvalidResponse)
+
+        val emptyUser = clientWith { json("{}") }
+        assertTrue(emptyUser.getCurrentUser() is MemosResult.InvalidResponse)
+    }
+
+    @Test
+    fun listMemosBuildsFiltersAndPaginationUntilTokenIsEmpty() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { request ->
+            val pageToken = request.url.parameters["pageToken"]
+            when (pageToken) {
+                null -> json("""{"memos":[{"name":"memos/1","content":"one","visibility":"PRIVATE"}],"nextPageToken":"page-2"}""")
+                "page-2" -> json("""{"memos":[{"name":"memos/2","content":"two","pinned":true}],"nextPageToken":""}""")
+                else -> error("unexpected token: $pageToken")
+            }
+        }
+        val result = withTimeout(2_000) {
+            client.listAllMemos(pageSize = 20, state = MemosState.NORMAL, tag = "#go", search = "hello", pinnedOnly = true)
+        }
+        assertTrue(result is MemosResult.Success)
+        val memos = (result as MemosResult.Success).value
+        assertEquals(listOf("memos/1", "memos/2"), memos.map { it.name })
+        assertEquals("1", memos[0].id)
+        assertTrue(memos[1].pinned)
+
+        assertEquals(2, requests.size)
+        val first = requests[0].url
+        assertEquals("/api/memos", first.encodedPath)
+        assertEquals("20", first.parameters["pageSize"])
+        assertEquals("NORMAL", first.parameters["state"])
+        val filter = first.parameters["filter"].orEmpty()
+        assertTrue(filter.contains("parent == null"))
+        assertTrue(filter.contains("tag in [\"go\"]"))
+        assertTrue(filter.contains("content.contains(\"hello\")"))
+        assertTrue(filter.contains("pinned == true"))
+        assertEquals("page-2", requests[1].url.parameters["pageToken"])
+    }
+
+    @Test
+    fun listAllMemosStopsWhenServerRepeatsPageToken() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { request ->
+            val pageToken = request.url.parameters["pageToken"]
+            when (pageToken) {
+                null -> json("""{"memos":[{"name":"memos/1"}],"nextPageToken":"stuck"}""")
+                "stuck" -> json("""{"memos":[{"name":"memos/2"}],"nextPageToken":"stuck"}""")
+                else -> error("unexpected token: $pageToken")
+            }
+        }
+        val result = withTimeout(2_000) { client.listAllMemos() }
+        assertTrue(result is MemosResult.Success)
+        assertEquals(listOf("memos/1", "memos/2"), (result as MemosResult.Success).value.map { it.name })
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun updateMemoSendsOnlyModifiedFieldsInMaskAndBody() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { request ->
+            assertEquals(HttpMethod.Patch, request.method)
+            assertEquals("/api/memos/abc", request.url.encodedPath)
+            assertEquals("content,pinned", request.url.parameters["updateMask"])
+            val body = Json.parseToJsonElement(request.bodyText()).jsonObject
+            assertEquals(setOf("content", "pinned"), body.keys)
+            assertEquals("updated", body["content"]?.jsonPrimitive?.content)
+            assertEquals("true", body["pinned"]?.jsonPrimitive?.content)
+            json("""{"name":"memos/abc","content":"updated","pinned":true,"visibility":"PRIVATE"}""")
+        }
+        val result = client.updateMemo(
+            "memos/abc",
+            UpdateMemoRequest(content = "updated", pinned = true),
+        )
+        assertTrue(result is MemosResult.Success)
+        assertEquals("updated", (result as MemosResult.Success).value.content)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun updateMemoWithoutFieldsFailsWithoutNetworkCall() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { json("{}") }
+        val result = client.updateMemo("memos/abc", UpdateMemoRequest())
+        assertTrue(result is MemosResult.InvalidRequest)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun supportsAllCoreEndpoints() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { request ->
+            when {
+                request.method == HttpMethod.Get && request.url.encodedPath == "/api/users/1:getStats" -> json(
+                    """{"name":"users/1","tagCount":{"个人/文章":2},"totalMemoCount":6,"memoDisplayTimestamps":["2026-12-21T10:00:00Z"],"pinnedMemos":["memos/1"]}""",
+                )
+                request.method == HttpMethod.Get && request.url.encodedPath == "/api/attachments" -> json(
+                    """{"attachments":[{"name":"attachments/1","filename":"a.png","type":"image/png","size":"12","externalLink":"https://cdn.example.net/a.png"}],"nextPageToken":""}""",
+                )
+                request.method == HttpMethod.Post && request.url.encodedPath == "/api/memos" -> {
+                    val body = Json.parseToJsonElement(request.bodyText()).jsonObject
+                    assertEquals("New note", body["content"]?.jsonPrimitive?.content)
+                    assertEquals("PRIVATE", body["visibility"]?.jsonPrimitive?.content)
+                    json("""{"name":"memos/2","content":"New note","visibility":"PRIVATE"}""")
+                }
+                request.method == HttpMethod.Post && request.url.encodedPath == "/api/attachments" -> {
+                    val body = Json.parseToJsonElement(request.bodyText()).jsonObject
+                    assertEquals("hello.txt", body["filename"]?.jsonPrimitive?.content)
+                    assertEquals("text/plain", body["type"]?.jsonPrimitive?.content)
+                    assertEquals("aGVsbG8=", body["content"]?.jsonPrimitive?.content)
+                    json("""{"name":"attachments/2","filename":"hello.txt","type":"text/plain","size":"5"}""")
+                }
+                request.method == HttpMethod.Delete && request.url.encodedPath == "/api/memos/2" -> respond(
+                    content = "",
+                    status = HttpStatusCode.OK,
+                )
+                else -> error("unexpected request: ${request.method} ${request.url}")
+            }
+        }
+
+        val stats = client.getUserStats("users/1")
+        assertTrue(stats is MemosResult.Success)
+        assertEquals(6, (stats as MemosResult.Success).value.totalMemoCount)
+        assertEquals(2, stats.value.tagCount["个人/文章"])
+
+        val attachments = client.listAttachments(100)
+        assertTrue(attachments is MemosResult.Success)
+        val attachment = (attachments as MemosResult.Success).value.attachments.single()
+        assertTrue(attachment.isImage)
+        assertEquals("https://cdn.example.net/a.png", client.attachmentUrl(attachment))
+
+        val created = client.createMemo(CreateMemoRequest(content = "New note", visibility = ""))
+        assertTrue(created is MemosResult.Success)
+        assertEquals("2", (created as MemosResult.Success).value.id)
+
+        val uploaded = client.uploadAttachment("hello.txt", "text/plain", "hello".toByteArray())
+        assertTrue(uploaded is MemosResult.Success)
+        assertEquals("attachments/2", (uploaded as MemosResult.Success).value.name)
+
+        val deleted = client.deleteMemo("memos/2")
+        assertTrue(deleted is MemosResult.Success)
+        assertEquals(5, requests.size)
+    }
+
+    @Test
+    fun exposesAttachmentAndMemoUrlsMatchingDesktopRules() {
+        val client = clientWith { json("{}") }
+        val internalAttachment = AttachmentDto(
+            name = "attachments/1",
+            filename = "a b/中文.png",
+            type = "image/png",
+        )
+        assertEquals(
+            "https://memos.example.com/file/attachments/1/a%20b%2F%E4%B8%AD%E6%96%87.png",
+            client.attachmentUrl(internalAttachment),
+        )
+        val external = internalAttachment.copy(externalLink = "https://cdn.example.net/a.png")
+        assertEquals("https://cdn.example.net/a.png", client.attachmentUrl(external))
+        assertEquals(
+            "https://memos.example.com/memos/abc",
+            client.memoUrl(MemoDto(name = "memos/abc")),
+        )
+    }
+
+    @Test
+    fun classifiesUnauthorizedAndServerErrorsWithSanitizedMessages() = runBlocking {
+        val unauthorized = clientWith {
+            json("""{"code":16,"message":"invalid token $testToken"}""", HttpStatusCode.Unauthorized)
+        }.getCurrentUser()
+        assertTrue(unauthorized is MemosResult.Unauthorized)
+        unauthorized as MemosResult.Unauthorized
+        assertEquals(401, unauthorized.statusCode)
+        assertEquals(16, unauthorized.code)
+        assertFalse(unauthorized.message.contains(testToken))
+        assertFalse(unauthorized.toString().contains(testToken))
+
+        val forbidden = clientWith {
+            json("""{"message":"Authorization: Bearer $testToken"}""", HttpStatusCode.Forbidden)
+        }.getCurrentUser()
+        assertTrue(forbidden is MemosResult.Unauthorized)
+        assertEquals(403, (forbidden as MemosResult.Unauthorized).statusCode)
+        assertFalse(forbidden.message.contains(testToken))
+        assertFalse(forbidden.message.contains("Bearer $testToken"))
+
+        val serverError = clientWith {
+            json("""{"code":13,"message":"boom $testToken"}""", HttpStatusCode.InternalServerError)
+        }.getCurrentUser()
+        assertTrue(serverError is MemosResult.ServerError)
+        serverError as MemosResult.ServerError
+        assertEquals(500, serverError.statusCode)
+        assertEquals(13, serverError.code)
+        assertFalse(serverError.message.contains(testToken))
+        assertTrue(serverError.message.contains("***"))
+    }
+
+    @Test
+    fun classifiesNetworkTimeoutInvalidResponseAndInvalidServerUrl() = runBlocking {
+        val network = clientWith { throw IOException("connection refused $testToken") }.getCurrentUser()
+        assertTrue(network is MemosResult.NetworkUnavailable)
+        assertFalse((network as MemosResult.NetworkUnavailable).message.contains(testToken))
+
+        val ioTimeout = clientWith { throw SocketTimeoutException("read timed out") }.getCurrentUser()
+        assertTrue(ioTimeout is MemosResult.Timeout)
+
+        val ktorTimeout = clientWith { _ ->
+            throw io.ktor.client.plugins.HttpRequestTimeoutException("timeout", 1000L, null)
+        }.getCurrentUser()
+        assertTrue(ktorTimeout is MemosResult.Timeout)
+
+        val invalidJson = clientWith { json("<html>oops</html>") }.getCurrentUser()
+        assertTrue(invalidJson is MemosResult.InvalidResponse)
+
+        val badUrl = MemosApiClient("not a url with spaces", testToken, testHttpClient(MockEngine { error("no request") }))
+        assertTrue(badUrl.getCurrentUser() is MemosResult.InvalidServerUrl)
+    }
+
+    @Test
+    fun rethrowsCancellationException() = runBlocking {
+        val client = clientWith { throw CancellationException("cancelled by caller") }
+        try {
+            client.getCurrentUser()
+            fail("expected CancellationException")
+        } catch (expected: CancellationException) {
+            assertEquals("cancelled by caller", expected.message)
+        }
+    }
+
+    @Test
+    fun sendsBearerOnlyToSameOriginAndStripsItOnCrossOriginRedirect() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { request ->
+            when (request.url.encodedPath) {
+                "/api/auth/me" -> respond(
+                    content = "",
+                    status = HttpStatusCode.Found,
+                    headers = headersOf(HttpHeaders.Location, "/api/auth/me-v2"),
+                )
+                "/api/auth/me-v2" -> respond(
+                    content = "",
+                    status = HttpStatusCode.TemporaryRedirect,
+                    headers = headersOf(HttpHeaders.Location, "https://other.example.net/landing"),
+                )
+                "/landing" -> json("""{"name":"users/3","username":"carol"}""")
+                else -> error("unexpected request: ${request.url}")
+            }
+        }
+        val result = client.getCurrentUser()
+        assertTrue(result is MemosResult.Success)
+        assertEquals("carol", (result as MemosResult.Success).value.username)
+        assertEquals(3, requests.size)
+        assertEquals("Bearer $testToken", requests[0].headers[HttpHeaders.Authorization])
+        assertEquals("https://memos.example.com/api/auth/me-v2", requests[1].url.toString())
+        assertEquals("Bearer $testToken", requests[1].headers[HttpHeaders.Authorization])
+        assertEquals("https://other.example.net/landing", requests[2].url.toString())
+        assertNull(requests[2].headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun downloadBytesOnlyAttachesBearerForServerOrigin() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { _ ->
+            respond(
+                content = byteArrayOf(1, 2, 3, 4),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"),
+            )
+        }
+
+        val sameOrigin = client.downloadBytes("https://memos.example.com/file/attachments/1/a.png")
+        assertTrue(sameOrigin is MemosResult.Success)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), (sameOrigin as MemosResult.Success).value)
+        assertNotNull(requests[0].headers[HttpHeaders.Authorization])
+
+        val external = client.downloadBytes("https://cdn.example.net/a.png")
+        assertTrue(external is MemosResult.Success)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), (external as MemosResult.Success).value)
+        assertNull(requests[1].headers[HttpHeaders.Authorization])
+
+        val httpDowngrade = client.downloadBytes("http://memos.example.com/file/a.png")
+        assertTrue(httpDowngrade is MemosResult.Success)
+        assertNull(requests[2].headers[HttpHeaders.Authorization])
+    }
+}
