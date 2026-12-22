@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -52,7 +53,8 @@ fun LoginPage(
     onLogin: suspend (serverUrl: String, token: String) -> LoginResult,
 ) {
     val serverState = rememberTextFieldState()
-    val tokenState = rememberTextFieldState()
+    // Keep the PAT out of saved instance state; rememberTextFieldState() persists plaintext.
+    val tokenState = remember { TextFieldState() }
     var tokenVisible by remember { mutableStateOf(false) }
     var isConnecting by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<LoginResult.Failure?>(null) }
@@ -228,4 +230,12 @@ private fun loginErrorMessage(failure: LoginResult.Failure): String = when (fail
     }
     LoginFailureKind.InvalidResponse -> stringResource(R.string.login_error_invalid_response)
     LoginFailureKind.StorageError -> stringResource(R.string.login_error_storage)
+    LoginFailureKind.CrossOriginRedirect -> {
+        val target = failure.redirectTarget
+        if (target.isNullOrBlank()) {
+            stringResource(R.string.login_error_cross_origin_redirect_unknown)
+        } else {
+            stringResource(R.string.login_error_cross_origin_redirect, target)
+        }
+    }
 }

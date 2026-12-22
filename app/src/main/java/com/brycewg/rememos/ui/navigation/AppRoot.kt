@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.brycewg.rememos.data.repository.AccountRepository
@@ -17,7 +16,6 @@ import com.brycewg.rememos.ui.login.LoginPage
 import com.brycewg.rememos.ui.notes.DetailPage
 import com.brycewg.rememos.ui.shell.AppShell
 import com.brycewg.rememos.ui.theme.ThemePreferences
-import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -30,9 +28,10 @@ fun AppRoot(
     accountRepository: AccountRepository,
 ) {
     val authState by accountRepository.authState.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(accountRepository) {
+        // AccountRepository.restore() is idempotent per process, so Activity recreation does not
+        // flip back to Loading or replace the HTTP client.
         accountRepository.restore()
     }
 
@@ -49,7 +48,9 @@ fun AppRoot(
     val rootRoute: Route = if (state is AuthState.LoggedIn) Route.Shell else Route.Login
     val backStack = rememberNavBackStack<Route>(rootRoute)
     LaunchedEffect(rootRoute) {
-        if (backStack.size != 1 || backStack.lastOrNull() != rootRoute) {
+        // Keep restored detail/editor entries; only reset when the stack bottom disagrees with
+        // the current auth state.
+        if (backStack.firstOrNull() != rootRoute) {
             backStack.clear()
             backStack.add(rootRoute)
         }
@@ -77,9 +78,7 @@ fun AppRoot(
                 onThemeModeChange = onThemeModeChange,
                 onMonetEnabledChange = onMonetEnabledChange,
                 account = account,
-                onLogout = {
-                    scope.launch { accountRepository.logout() }
-                },
+                onLogout = { accountRepository.logout() },
                 onOpenDetail = { name ->
                     val next = Route.Detail(name)
                     if (next !in backStack) backStack.add(next)

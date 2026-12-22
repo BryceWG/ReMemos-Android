@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
+import com.brycewg.rememos.data.repository.LogoutResult
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.ui.attachments.AttachmentsPage
@@ -26,6 +27,7 @@ import com.brycewg.rememos.ui.calendar.CalendarPage
 import com.brycewg.rememos.ui.notes.NotesPage
 import com.brycewg.rememos.ui.settings.SettingsPage
 import com.brycewg.rememos.ui.theme.ThemePreferences
+import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
@@ -52,7 +54,7 @@ fun AppShell(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onMonetEnabledChange: (Boolean) -> Unit,
     account: AccountInfo,
-    onLogout: () -> Unit,
+    onLogout: suspend () -> LogoutResult,
     onOpenDetail: (String) -> Unit,
 ) {
     val destinations = remember { ShellDestination.entries }
@@ -88,42 +90,49 @@ fun AppShell(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(backdrop)
-                .background(MiuixTheme.colorScheme.surface),
-        ) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                overscrollEffect = null,
-            ) { index ->
-                when (destinations[index]) {
-                    ShellDestination.Notes -> NotesPage(
-                        onOpenDetail = onOpenDetail,
-                        contentPadding = pageContentPadding,
-                    )
-                    ShellDestination.Calendar -> CalendarPage(contentPadding = pageContentPadding)
-                    ShellDestination.Attachments -> AttachmentsPage(contentPadding = pageContentPadding)
-                    ShellDestination.Settings -> SettingsPage(
-                        themePreferences = themePreferences,
-                        onThemeModeChange = onThemeModeChange,
-                        onMonetEnabledChange = onMonetEnabledChange,
-                        account = account,
-                        onLogout = onLogout,
-                        contentPadding = pageContentPadding,
-                    )
+    // Root popup/dialog host: it must sit outside the recorded backdrop layer and above the
+    // GlassNavigationBar so scrims and dialogs cover the full screen, including the bottom bar.
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MiuixTheme.colorScheme.surface,
+    ) { _ ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(backdrop)
+                    .background(MiuixTheme.colorScheme.surface),
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    overscrollEffect = null,
+                ) { index ->
+                    when (destinations[index]) {
+                        ShellDestination.Notes -> NotesPage(
+                            onOpenDetail = onOpenDetail,
+                            contentPadding = pageContentPadding,
+                        )
+                        ShellDestination.Calendar -> CalendarPage(contentPadding = pageContentPadding)
+                        ShellDestination.Attachments -> AttachmentsPage(contentPadding = pageContentPadding)
+                        ShellDestination.Settings -> SettingsPage(
+                            themePreferences = themePreferences,
+                            onThemeModeChange = onThemeModeChange,
+                            onMonetEnabledChange = onMonetEnabledChange,
+                            account = account,
+                            onLogout = onLogout,
+                            contentPadding = pageContentPadding,
+                        )
+                    }
                 }
             }
+            GlassNavigationBar(
+                items = navigationItems,
+                selectedIndex = selection.selectedIndex,
+                onSelect = { index -> selection.select(index) },
+                backdrop = backdrop,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
-        GlassNavigationBar(
-            items = navigationItems,
-            selectedIndex = selection.selectedIndex,
-            onSelect = { index -> selection.select(index) },
-            backdrop = backdrop,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
     }
 }

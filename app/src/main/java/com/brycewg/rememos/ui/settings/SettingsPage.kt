@@ -15,15 +15,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
+import com.brycewg.rememos.data.repository.LogoutResult
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.ui.theme.ThemePreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -47,12 +51,15 @@ fun SettingsPage(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onMonetEnabledChange: (Boolean) -> Unit,
     account: AccountInfo,
-    onLogout: () -> Unit,
+    onLogout: suspend () -> LogoutResult,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var isLoggingOut by remember { mutableStateOf(false) }
+    var showLogoutErrorDialog by remember { mutableStateOf(false) }
     val themeModeOptions = listOf(
         stringResource(R.string.settings_theme_mode_system),
         stringResource(R.string.settings_theme_mode_light),
@@ -163,13 +170,41 @@ fun SettingsPage(
                     TextButton(
                         text = stringResource(R.string.settings_logout_confirm),
                         onClick = {
+                            if (isLoggingOut) return@TextButton
                             showLogoutDialog = false
-                            onLogout()
+                            isLoggingOut = true
+                            scope.launch {
+                                val result = try {
+                                    onLogout()
+                                } catch (e: CancellationException) {
+                                    isLoggingOut = false
+                                    throw e
+                                } catch (_: Exception) {
+                                    LogoutResult.StorageError
+                                }
+                                isLoggingOut = false
+                                if (result is LogoutResult.StorageError) {
+                                    showLogoutErrorDialog = true
+                                }
+                            }
                         },
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+
+            OverlayDialog(
+                show = showLogoutErrorDialog,
+                title = stringResource(R.string.settings_logout_error_title),
+                summary = stringResource(R.string.settings_logout_error_summary),
+                onDismissRequest = { showLogoutErrorDialog = false },
+            ) {
+                TextButton(
+                    text = stringResource(R.string.settings_logout_error_confirm),
+                    onClick = { showLogoutErrorDialog = false },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
