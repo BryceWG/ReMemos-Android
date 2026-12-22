@@ -12,17 +12,23 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -743,6 +749,84 @@ class MemosApiClientTest {
         } finally {
             writer.cancel()
             source.cancel(IOException("test finished"))
+        }
+    }
+
+    @Test
+    fun uploadAttachmentFileStreamsBase64JsonWithMemoAndProgress() = runBlocking {
+        val file = File.createTempFile("upload-test", ".txt")
+        val payload = "hello world".toByteArray()
+        try {
+            file.writeBytes(payload)
+            val requests = mutableListOf<HttpRequestData>()
+            val progress = mutableListOf<Pair<Long, Long>>()
+            val client = clientWith(requests = requests) { request ->
+                assertEquals(HttpMethod.Post, request.method)
+                assertEquals("/api/attachments", request.url.encodedPath)
+                val body = request.body
+                assertTrue(body is OutgoingContent.WriteChannelContent)
+                val streaming = body as OutgoingContent.WriteChannelContent
+                val bytes = coroutineScope {
+                    val channel = ByteChannel(autoFlush = true)
+                    val writer = launch {
+                        streaming.writeTo(channel)
+                        channel.close()
+                    }
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(512)
+                    while (true) {
+                        val read = channel.readAvailable(buffer, 0, buffer.size)
+                        if (read < 0) break
+                        if (read > 0) out.write(buffer, 0, read)
+                    }
+                    writer.join()
+                    out.toByteArray()
+                }
+                assertEquals(body.contentLength, bytes.size.toLong())
+                val json = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
+                assertEquals("hello 世界.txt", json["filename"]?.jsonPrimitive?.content)
+                assertEquals("text/plain", json["type"]?.jsonPrimitive?.content)
+                assertEquals(
+                    Base64.getEncoder().encodeToString(payload),
+                    json["content"]?.jsonPrimitive?.content,
+                )
+                assertEquals("memos/abc", json["memo"]?.jsonPrimitive?.content)
+                json("""{"name":"attachments/9","filename":"hello 世界.txt","type":"text/plain","size":"11"}""")
+            }
+            val result = client.uploadAttachmentFile(
+                filename = "hello 世界.txt",
+                type = "text/plain",
+                file = file,
+                memo = "memos/abc",
+                onProgress = { sent, total -> progress += sent to total },
+            )
+            assertTrue("result=$result", result is MemosResult.Success)
+            assertEquals("attachments/9", (result as MemosResult.Success).value.name)
+            assertEquals(1, requests.size)
+            assertEquals(0L to payload.size.toLong(), progress.first())
+            assertEquals(payload.size.toLong() to payload.size.toLong(), progress.last())
+            assertTrue(progress.zipWithNext().all { (a, b) -> b.first >= a.first })
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun uploadAttachmentFileRejectsOversizeBeforeAnyRequest() = runBlocking {
+        val file = File.createTempFile("upload-oversize", ".bin")
+        try {
+            val requests = mutableListOf<HttpRequestData>()
+            val client = clientWith(requests = requests) { error("no request expected") }
+            val result = client.uploadAttachmentFile(
+                filename = "big.bin",
+                type = "application/octet-stream",
+                file = file,
+                sizeBytes = MemosApiClient.MAX_DOWNLOAD_BYTES + 1,
+            )
+            assertTrue(result is MemosResult.PayloadTooLarge)
+            assertTrue(requests.isEmpty())
+        } finally {
+            file.delete()
         }
     }
 }

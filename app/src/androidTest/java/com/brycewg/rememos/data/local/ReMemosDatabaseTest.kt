@@ -6,6 +6,12 @@ import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.brycewg.rememos.data.remote.memos.AttachmentDto
+import com.brycewg.rememos.data.repository.DraftAttachment
+import com.brycewg.rememos.data.repository.DraftAttachmentStatus
+import com.brycewg.rememos.data.repository.EditorDraft
+import com.brycewg.rememos.data.repository.EditorDraftRepository
+import com.brycewg.rememos.data.repository.NEW_DRAFT_KEY
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -14,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -316,5 +323,80 @@ class ReMemosDatabaseTest {
         )
         assertTrue(database.memoDao().getNamesForAccount(accountKey).isEmpty())
         assertEquals(500L, store.observeLastSyncedAt(accountKey).first())
+    }
+
+    @Test
+    fun draftsAreAccountScopedSurviveUpdatesAndAreClearedWithSessionData() = runBlocking {
+        val repo = EditorDraftRepository(database.draftDao())
+        val otherAccount = "https://other.example.com|users/2"
+        repo.saveDraft(
+            EditorDraft(
+                accountKey = accountKey,
+                draftKey = NEW_DRAFT_KEY,
+                targetMemoName = null,
+                content = "draft A",
+                visibility = "PRIVATE",
+                baseUpdateTimeEpochMs = 0L,
+                updatedAtMs = 10L,
+            ),
+        )
+        repo.saveDraft(
+            EditorDraft(
+                accountKey = otherAccount,
+                draftKey = NEW_DRAFT_KEY,
+                targetMemoName = null,
+                content = "draft B",
+                visibility = "PUBLIC",
+                baseUpdateTimeEpochMs = 0L,
+                updatedAtMs = 20L,
+            ),
+        )
+        assertEquals("draft A", repo.getDraft(accountKey, NEW_DRAFT_KEY)?.content)
+        assertEquals("draft B", repo.getDraft(otherAccount, NEW_DRAFT_KEY)?.content)
+        assertEquals(1, repo.count(accountKey))
+        assertEquals(1, repo.observeCount(accountKey).first())
+
+        val added = repo.addAttachment(
+            accountKey = accountKey,
+            draftKey = NEW_DRAFT_KEY,
+            targetMemoName = null,
+            fallback = null,
+            attachment = DraftAttachment(
+                id = "att-1",
+                filename = "a.png",
+                mimeType = "image/png",
+                sizeBytes = 12,
+                localPath = null,
+                attachment = AttachmentDto(name = "attachments/1", filename = "a.png", type = "image/png"),
+                status = DraftAttachmentStatus.UPLOADED,
+            ),
+            updatedAtMs = 30L,
+        )
+        assertEquals(1, added.attachments.size)
+        val updated = repo.updateContent(
+            accountKey = accountKey,
+            draftKey = NEW_DRAFT_KEY,
+            targetMemoName = null,
+            fallback = null,
+            content = "draft A edited",
+            visibility = "PROTECTED",
+            baseUpdateTimeEpochMs = 0L,
+            updatedAtMs = 40L,
+        )
+        assertEquals("draft A edited", updated.content)
+        assertEquals(1, updated.attachments.size)
+        assertEquals("attachments/1", updated.attachments.single().attachment?.name)
+
+        // Re-open the draft through a fresh repository instance to simulate process restart.
+        val reread = EditorDraftRepository(database.draftDao()).getDraft(accountKey, NEW_DRAFT_KEY)
+        assertNotNull(reread)
+        assertEquals("draft A edited", reread?.content)
+        assertEquals("PROTECTED", reread?.visibility)
+        assertEquals(1, reread?.attachments?.size)
+
+        store.clearAllData()
+        assertNull(repo.getDraft(accountKey, NEW_DRAFT_KEY))
+        assertNull(repo.getDraft(otherAccount, NEW_DRAFT_KEY))
+        assertEquals(0, repo.count(accountKey))
     }
 }

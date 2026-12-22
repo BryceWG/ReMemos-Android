@@ -17,6 +17,15 @@ interface MemoDao {
     )
     fun observeTimeline(accountKey: String, limit: Int): Flow<List<MemoEntity>>
 
+    @Query(
+        """
+        SELECT * FROM memos
+        WHERE accountKey = :accountKey AND state = 'ARCHIVED'
+        ORDER BY pinned DESC, displayTimeEpochMs DESC, name DESC
+        """,
+    )
+    fun observeArchived(accountKey: String): Flow<List<MemoEntity>>
+
     @Query("SELECT * FROM memos WHERE accountKey = :accountKey AND name = :name LIMIT 1")
     fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?>
 

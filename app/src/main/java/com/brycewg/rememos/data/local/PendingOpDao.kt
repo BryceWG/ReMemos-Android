@@ -28,6 +28,9 @@ interface PendingOpDao {
     )
     suspend fun deleteByTargetAndType(accountKey: String, targetMemoName: String, opType: String)
 
+    @Query("DELETE FROM pending_ops WHERE accountKey = :accountKey AND targetMemoName = :targetMemoName")
+    suspend fun deleteAllForTarget(accountKey: String, targetMemoName: String)
+
     @Upsert
     suspend fun upsert(op: PendingOpEntity)
 

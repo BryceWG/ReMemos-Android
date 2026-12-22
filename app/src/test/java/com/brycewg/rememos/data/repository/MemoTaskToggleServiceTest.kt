@@ -53,6 +53,11 @@ private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
     override fun observeTimeline(accountKey: String, limit: Int): Flow<List<MemoEntity>> =
         version.map { memos.values.filter { it.accountKey == accountKey }.take(limit) }
 
+    override fun observeArchived(accountKey: String): Flow<List<MemoEntity>> =
+        version.map {
+            memos.values.filter { it.accountKey == accountKey && it.state == "ARCHIVED" }
+        }
+
     override fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?> =
         version.map { memos[key(accountKey, name)] }
 
@@ -60,6 +65,9 @@ private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
 
     override suspend fun getMemo(accountKey: String, name: String): MemoEntity? =
         memos[key(accountKey, name)]
+
+    override suspend fun getAllForAccount(accountKey: String): List<MemoEntity> =
+        memos.values.filter { it.accountKey == accountKey }
 
     override suspend fun setOptimisticContent(
         accountKey: String,
@@ -76,10 +84,38 @@ private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
         return updated
     }
 
-    override suspend fun finalizeOptimisticContent(accountKey: String, name: String, entity: MemoEntity) {
+    override suspend fun finalizeOptimisticContent(accountKey: String, name: String, entity: MemoEntity) =
+        finalizeMutation(accountKey, name, entity)
+
+    override suspend fun setOptimisticMutation(
+        accountKey: String,
+        name: String,
+        entity: MemoEntity,
+        opType: String,
+    ): MemoEntity? {
+        val updated = entity.copy(accountKey = accountKey, syncStatus = "PENDING")
+        events += "optimistic"
+        memos[key(accountKey, name)] = updated
+        pending.getOrPut(accountKey) { mutableSetOf() }.add(name)
+        version.value++
+        return updated
+    }
+
+    override suspend fun deleteMemoOptimistic(accountKey: String, name: String, changedAtMs: Long) {
+        events += "optimistic"
+        memos.remove(key(accountKey, name))
+        pending.getOrPut(accountKey) { mutableSetOf() }.add(name)
+        version.value++
+    }
+
+    override suspend fun finalizeMutation(accountKey: String, name: String, entity: MemoEntity?) {
         beforeFinalize?.invoke()
         events += "finalize"
-        memos[key(accountKey, name)] = entity.copy(accountKey = accountKey, syncStatus = "SYNCED")
+        if (entity != null) {
+            memos[key(accountKey, name)] = entity.copy(accountKey = accountKey, syncStatus = "SYNCED")
+        } else {
+            memos.remove(key(accountKey, name))
+        }
         pending[accountKey]?.remove(name)
         version.value++
     }
@@ -415,8 +451,8 @@ class MemoTaskToggleServiceTest {
                 error("unreachable")
             }
             val cleaner = AppSessionDataCleaner(
+                writeCoordinator = service.coordinator,
                 syncManager = MemoSyncManager(store),
-                taskToggleService = service,
                 imageCacheManager = ImageCacheCleaner { },
             )
             val job = service.submitToggle(accountKey, name, 1, true, client)

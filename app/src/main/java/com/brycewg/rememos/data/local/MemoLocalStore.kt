@@ -32,11 +32,15 @@ fun planFullSync(
 interface MemoLocalStore {
     fun observeTimeline(accountKey: String, limit: Int): Flow<List<MemoEntity>>
 
+    fun observeArchived(accountKey: String): Flow<List<MemoEntity>>
+
     fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?>
 
     fun observeLastSyncedAt(accountKey: String): Flow<Long?>
 
     suspend fun getMemo(accountKey: String, name: String): MemoEntity?
+
+    suspend fun getAllForAccount(accountKey: String): List<MemoEntity>
 
     /**
      * Writes an optimistic content change and an `UPDATE_CONTENT` pending op atomically.
@@ -56,10 +60,27 @@ interface MemoLocalStore {
         entity: MemoEntity,
     )
 
+    /** Writes an optimistic row + a generic pending op atomically. */
+    suspend fun setOptimisticMutation(
+        accountKey: String,
+        name: String,
+        entity: MemoEntity,
+        opType: String,
+    ): MemoEntity?
+
+    /** Deletes a row optimistically and records a DELETE pending op atomically. */
+    suspend fun deleteMemoOptimistic(accountKey: String, name: String, changedAtMs: Long)
+
     /**
-     * Removes persisted `UPDATE_CONTENT` pending ops whose note is not being mutated in this
-     * process (for example leftovers from a killed process). [activeNames] is evaluated inside
-     * the write transaction so a concurrent mutation cannot have its new op deleted.
+     * Atomically finalizes a mutation. Non-null [entity] replaces/restores the row; null keeps
+     * it deleted. Clears all pending ops for the target either way.
+     */
+    suspend fun finalizeMutation(accountKey: String, name: String, entity: MemoEntity?)
+
+    /**
+     * Removes persisted mutation pending ops whose note is not being mutated in this process
+     * (for example leftovers from a killed process). [activeNames] is evaluated inside the
+     * write transaction so a concurrent mutation cannot have its new op deleted.
      */
     suspend fun clearStaleContentOps(
         accountKey: String,
@@ -93,6 +114,9 @@ class RoomMemoLocalStore(
     override fun observeTimeline(accountKey: String, limit: Int): Flow<List<MemoEntity>> =
         memoDao.observeTimeline(accountKey, limit)
 
+    override fun observeArchived(accountKey: String): Flow<List<MemoEntity>> =
+        memoDao.observeArchived(accountKey)
+
     override fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?> =
         memoDao.observeMemo(accountKey, name)
 
@@ -102,40 +126,73 @@ class RoomMemoLocalStore(
     override suspend fun getMemo(accountKey: String, name: String): MemoEntity? =
         memoDao.getByName(accountKey, name)
 
+    override suspend fun getAllForAccount(accountKey: String): List<MemoEntity> =
+        memoDao.getAllForAccount(accountKey)
+
     override suspend fun setOptimisticContent(
         accountKey: String,
         name: String,
         content: String,
         changedAtMs: Long,
-    ): MemoEntity? = database.withWriteTransaction {
-        val current = memoDao.getByName(accountKey, name) ?: return@withWriteTransaction null
+    ): MemoEntity? {
+        val current = memoDao.getByName(accountKey, name) ?: return null
         val updated = current.copy(
             content = content,
             updateTimeEpochMs = changedAtMs,
             syncStatus = SYNC_STATUS_PENDING,
         )
+        return setOptimisticMutation(accountKey, name, updated, OP_UPDATE_CONTENT)
+    }
+
+    override suspend fun setOptimisticMutation(
+        accountKey: String,
+        name: String,
+        entity: MemoEntity,
+        opType: String,
+    ): MemoEntity? = database.withWriteTransaction {
+        val updated = entity.copy(accountKey = accountKey, syncStatus = SYNC_STATUS_PENDING)
         memoDao.upsert(updated)
-        pendingOpDao.deleteByTargetAndType(accountKey, name, OP_UPDATE_CONTENT)
+        pendingOpDao.deleteAllForTarget(accountKey, name)
         pendingOpDao.upsert(
             PendingOpEntity(
                 accountKey = accountKey,
                 targetMemoName = name,
-                opType = OP_UPDATE_CONTENT,
+                opType = opType,
                 payloadJson = "{}",
-                createdAtMs = changedAtMs,
+                createdAtMs = System.currentTimeMillis(),
             ),
         )
         updated
+    }
+
+    override suspend fun deleteMemoOptimistic(accountKey: String, name: String, changedAtMs: Long) {
+        database.withWriteTransaction {
+            memoDao.deleteByName(accountKey, name)
+            pendingOpDao.deleteAllForTarget(accountKey, name)
+            pendingOpDao.upsert(
+                PendingOpEntity(
+                    accountKey = accountKey,
+                    targetMemoName = name,
+                    opType = OP_DELETE,
+                    payloadJson = "{}",
+                    createdAtMs = changedAtMs,
+                ),
+            )
+        }
     }
 
     override suspend fun finalizeOptimisticContent(
         accountKey: String,
         name: String,
         entity: MemoEntity,
-    ) {
+    ) = finalizeMutation(accountKey, name, entity)
+
+    override suspend fun finalizeMutation(accountKey: String, name: String, entity: MemoEntity?) {
         database.withWriteTransaction {
-            memoDao.upsert(entity.copy(accountKey = accountKey, syncStatus = SYNC_STATUS_SYNCED))
-            pendingOpDao.deleteByTargetAndType(accountKey, name, OP_UPDATE_CONTENT)
+            if (entity != null) {
+                memoDao.upsert(entity.copy(accountKey = accountKey, syncStatus = SYNC_STATUS_SYNCED))
+            }
+            pendingOpDao.deleteAllForTarget(accountKey, name)
         }
     }
 
@@ -146,7 +203,7 @@ class RoomMemoLocalStore(
         database.withWriteTransaction {
             val active = activeNames()
             val stale = pendingOpDao.getAllForAccount(accountKey).filter {
-                it.opType == OP_UPDATE_CONTENT && it.targetMemoName !in active
+                it.targetMemoName !in active
             }
             for (op in stale) {
                 pendingOpDao.deleteById(op.id)
@@ -184,6 +241,7 @@ class RoomMemoLocalStore(
 
     override suspend fun clearAllData() {
         database.withWriteTransaction {
+            database.draftDao().deleteAll()
             pendingOpDao.deleteAll()
             memoDao.deleteAll()
             memoDao.deleteAllSyncMetadata()
@@ -194,6 +252,8 @@ class RoomMemoLocalStore(
         const val SYNC_STATUS_SYNCED = "SYNCED"
         const val SYNC_STATUS_PENDING = "PENDING"
         const val OP_UPDATE_CONTENT = "UPDATE_CONTENT"
+        const val OP_UPDATE_FIELDS = "UPDATE_FIELDS"
+        const val OP_DELETE = "DELETE"
         const val DELETE_BATCH_SIZE = 500
     }
 }
