@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -74,6 +75,7 @@ import com.brycewg.rememos.ui.markdown.MarkdownContent
 import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
 import com.brycewg.rememos.ui.notes.formatFileSize
 import com.brycewg.rememos.ui.notes.visibilityLabel
+import com.brycewg.rememos.ui.theme.LocalReMemosTypography
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -107,6 +109,8 @@ fun EditorPage(
     mutationService: MemoMutationService,
     uploadService: AttachmentUploadService,
     clientProvider: () -> MemosApiClient?,
+    defaultVisibility: String = MemosVisibility.PRIVATE,
+    defaultPreview: Boolean = false,
     onBack: () -> Unit,
 ) {
     val viewModel: EditorViewModel = viewModel(
@@ -122,12 +126,13 @@ fun EditorPage(
             mutationService = mutationService,
             uploadService = uploadService,
             clientProvider = clientProvider,
+            defaultVisibility = defaultVisibility,
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val textState = remember(viewModel) { TextFieldState() }
     val snackbarHostState = remember { SnackbarHostState() }
-    var previewMode by rememberSaveable(viewModel) { mutableStateOf(false) }
+    var previewMode by rememberSaveable(viewModel) { mutableStateOf(defaultPreview) }
     var showVisibilityDialog by rememberSaveable(viewModel) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -136,6 +141,7 @@ fun EditorPage(
     }
     val conflictCopiedMessage = stringResource(R.string.editor_conflict_copied)
     val lifecycleOwner = LocalLifecycleOwner.current
+    val typography = LocalReMemosTypography.current
     var initialTextSynced by remember(viewModel) { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -344,6 +350,12 @@ fun EditorPage(
                                 label = stringResource(R.string.editor_placeholder),
                                 useLabelAsPlaceholder = true,
                                 enabled = inputEnabled,
+                                textStyle = MiuixTheme.textStyles.body1.copy(
+                                    fontSize = typography.editorFontSizeSp,
+                                    lineHeight = (typography.editorFontSizeSp.value * 1.55f).sp,
+                                    fontFamily = typography.editorFontFamily
+                                        ?: MiuixTheme.textStyles.body1.fontFamily,
+                                ),
                                 lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 10),
                             )
                             EditorAttachmentsPanel(

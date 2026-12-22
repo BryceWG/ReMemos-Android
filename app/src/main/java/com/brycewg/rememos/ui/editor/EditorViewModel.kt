@@ -76,6 +76,7 @@ class EditorViewModel(
     private val mutationService: MemoMutationService,
     private val uploadService: AttachmentUploadService,
     private val clientProvider: () -> MemosApiClient?,
+    private val defaultVisibility: String = MemosVisibility.PRIVATE,
 ) : ViewModel() {
     val isNew: Boolean = targetMemoName == null
     private val draftKey: String = targetMemoName ?: NEW_DRAFT_KEY
@@ -133,9 +134,14 @@ class EditorViewModel(
                     ?.ifBlank { MemosVisibility.PRIVATE }
                     ?: MemosVisibility.PRIVATE
                 val content = draft?.content ?: baselineContent
+                val fallbackVisibility = if (isNew) {
+                    defaultVisibility.trim().uppercase().ifBlank { MemosVisibility.PRIVATE }
+                } else {
+                    baselineVisibility
+                }
                 val visibility = draft?.visibility?.uppercase()
-                    ?.ifBlank { baselineVisibility }
-                    ?: baselineVisibility
+                    ?.ifBlank { fallbackVisibility }
+                    ?: fallbackVisibility
                 val attachments = draft?.attachments.orEmpty().map { attachment ->
                     val inFlight = attachment.status == DraftAttachmentStatus.UPLOADING ||
                         attachment.status == DraftAttachmentStatus.PENDING
@@ -839,6 +845,7 @@ class EditorViewModel(
             mutationService: MemoMutationService,
             uploadService: AttachmentUploadService,
             clientProvider: () -> MemosApiClient?,
+            defaultVisibility: String = MemosVisibility.PRIVATE,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 EditorViewModel(
@@ -852,6 +859,7 @@ class EditorViewModel(
                     mutationService = mutationService,
                     uploadService = uploadService,
                     clientProvider = clientProvider,
+                    defaultVisibility = defaultVisibility,
                 )
             }
         }

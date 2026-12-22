@@ -60,6 +60,7 @@ import com.mikepenz.markdown.model.markdownPadding
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.getTextInNode
 import top.yukonga.miuix.kmp.basic.Text
+import com.brycewg.rememos.ui.theme.LocalReMemosTypography
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 const val INLINE_IMAGE_MAX_HEIGHT_DP = 480
@@ -161,21 +162,27 @@ fun MarkdownContent(
         return
     }
 
+    val typography = LocalReMemosTypography.current
     val scheme = MiuixTheme.colorScheme
     val cardColor = scheme.surfaceContainer
     val codeBackground = scheme.onSurface.copy(alpha = 0.06f).compositeOver(cardColor)
     val inlineCodeBackground = scheme.onSurface.copy(alpha = 0.10f).compositeOver(cardColor)
     val tableBackground = scheme.onSurface.copy(alpha = 0.04f).compositeOver(cardColor)
     val dividerColor = scheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+    val noteSize = typography.noteFontSize.coerceIn(12, 22)
+    val noteLineHeight = (noteSize * 1.6f).coerceAtLeast(18f)
+    val noteFont = typography.noteFontFamily
+    val codeFont = typography.codeFontFamily ?: FontFamily.Monospace
     val bodyStyle = MiuixTheme.textStyles.body2.copy(
         color = scheme.onSurface,
-        fontSize = 15.sp,
-        lineHeight = 24.sp,
+        fontSize = noteSize.sp,
+        lineHeight = noteLineHeight.sp,
+        fontFamily = noteFont ?: MiuixTheme.textStyles.body2.fontFamily,
     )
     val codeStyle = bodyStyle.copy(
-        fontFamily = FontFamily.Monospace,
-        fontSize = 13.sp,
-        lineHeight = 20.sp,
+        fontFamily = codeFont,
+        fontSize = (noteSize - 1).coerceAtLeast(11).sp,
+        lineHeight = (noteLineHeight - 3f).coerceAtLeast(16f).sp,
         background = codeBackground,
     )
     val colors = remember(scheme, codeBackground, inlineCodeBackground, tableBackground, dividerColor) {
@@ -189,14 +196,38 @@ fun MarkdownContent(
             highlightBackground = scheme.primary.copy(alpha = 0.12f),
         )
     }
-    val typography = remember(bodyStyle, codeStyle, scheme) {
+    val markdownTypography = remember(bodyStyle, codeStyle, scheme, noteSize, noteLineHeight) {
         DefaultMarkdownTypography(
-            h1 = bodyStyle.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
-            h2 = bodyStyle.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold),
-            h3 = bodyStyle.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-            h4 = bodyStyle.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-            h5 = bodyStyle.copy(fontSize = 15.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-            h6 = bodyStyle.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+            h1 = bodyStyle.copy(
+                fontSize = (noteSize + 9).sp,
+                lineHeight = (noteLineHeight + 8f).sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            h2 = bodyStyle.copy(
+                fontSize = (noteSize + 6).sp,
+                lineHeight = (noteLineHeight + 5f).sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            h3 = bodyStyle.copy(
+                fontSize = (noteSize + 3).sp,
+                lineHeight = (noteLineHeight + 2f).sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            h4 = bodyStyle.copy(
+                fontSize = (noteSize + 1).sp,
+                lineHeight = noteLineHeight.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            h5 = bodyStyle.copy(
+                fontSize = noteSize.sp,
+                lineHeight = noteLineHeight.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            h6 = bodyStyle.copy(
+                fontSize = (noteSize - 1).coerceAtLeast(11).sp,
+                lineHeight = (noteLineHeight - 2f).sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
             text = bodyStyle,
             code = codeStyle,
             inlineCode = codeStyle.copy(background = inlineCodeBackground),
@@ -208,15 +239,15 @@ fun MarkdownContent(
             textLink = TextLinkStyles(
                 style = SpanStyle(color = scheme.primary, textDecoration = TextDecoration.Underline),
             ),
-            table = bodyStyle.copy(fontSize = 13.sp, lineHeight = 20.sp),
+            table = bodyStyle.copy(fontSize = (noteSize - 1).coerceAtLeast(11).sp, lineHeight = (noteLineHeight - 4f).coerceAtLeast(16f).sp),
             alertTitle = bodyStyle.copy(fontWeight = FontWeight.Bold),
         )
     }
     val arrowColors = remember(scheme.primary, tasksEnabled) {
         if (tasksEnabled) scheme.primary else scheme.onSurfaceVariantSummary
     }
-    val annotator = remember(scheme.primary) {
-        markdownAnnotator(config = markdownAnnotatorConfig(eolAsNewLine = true)) { markdownContent, child ->
+    val annotator = remember(scheme.primary, typography.preserveLineBreaks) {
+        markdownAnnotator(config = markdownAnnotatorConfig(eolAsNewLine = typography.preserveLineBreaks)) { markdownContent, child ->
             if (child.type == MarkdownTokenTypes.TEXT) {
                 val raw = child.getTextInNode(markdownContent).toString()
                 if (hashtagPattern.containsMatchIn(raw)) {
@@ -263,7 +294,7 @@ fun MarkdownContent(
         Markdown(
             state = state,
             colors = colors,
-            typography = typography,
+            typography = markdownTypography,
             modifier = modifier,
             padding = padding,
             dimens = dimens,

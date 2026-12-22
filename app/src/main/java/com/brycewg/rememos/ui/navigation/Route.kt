@@ -25,4 +25,8 @@ sealed interface Route : NavKey {
     @Serializable
     @SerialName("search")
     data object Search : Route
+
+    @Serializable
+    @SerialName("settings_group")
+    data class SettingsGroup(val groupId: String) : Route
 }

@@ -6,16 +6,22 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.brycewg.rememos.domain.model.AccountInfo
+import com.brycewg.rememos.domain.model.AiConfigPublic
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.domain.model.MemoSortField
+import com.brycewg.rememos.domain.model.defaultPolishPresets
+import com.brycewg.rememos.domain.model.normalizePolishPresets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.IOException
 
 /** Single process-wide DataStore for non-secret user preferences and account metadata. */
@@ -27,6 +33,20 @@ data class UserPreferences(
     val account: AccountInfo? = null,
     val memoSortField: MemoSortField = MemoSortField.CREATE_TIME,
     val memoSortDescending: Boolean = true,
+    val uiFontSize: Int = DEFAULT_UI_FONT_SIZE,
+    val editorFontSize: Int = DEFAULT_EDITOR_FONT_SIZE,
+    val noteFontSize: Int = DEFAULT_NOTE_FONT_SIZE,
+    val uiFontFamily: String = "",
+    val editorFontFamily: String = "",
+    val noteFontFamily: String = "",
+    val codeFontFamily: String = "",
+    val preserveLineBreaks: Boolean = true,
+    val collapseHeightDp: Int = DEFAULT_COLLAPSE_HEIGHT_DP,
+    val defaultVisibility: String = "PRIVATE",
+    val composerPreview: Boolean = false,
+    val autoCheckUpdate: Boolean = true,
+    val updateCheckUrl: String = "",
+    val aiPublic: AiConfigPublic = AiConfigPublic(),
 )
 
 /** Result of reading persisted account metadata without swallowing transient storage errors. */
@@ -34,6 +54,28 @@ sealed interface AccountReadResult {
     data class Found(val account: AccountInfo) : AccountReadResult
     data object Missing : AccountReadResult
     data class Unavailable(val cause: Throwable? = null) : AccountReadResult
+}
+
+data class AiSecretCiphertexts(
+    val chatKeyCipher: String? = null,
+    val embeddingKeyCipher: String? = null,
+)
+
+const val DEFAULT_UI_FONT_SIZE = 13
+const val DEFAULT_EDITOR_FONT_SIZE = 14
+const val DEFAULT_NOTE_FONT_SIZE = 14
+const val DEFAULT_COLLAPSE_HEIGHT_DP = 360
+const val MIN_UI_FONT_SIZE = 11
+const val MAX_UI_FONT_SIZE = 18
+const val MIN_EDITOR_FONT_SIZE = 12
+const val MAX_EDITOR_FONT_SIZE = 22
+const val MIN_NOTE_FONT_SIZE = 12
+const val MAX_NOTE_FONT_SIZE = 22
+
+private val preferencesJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    explicitNulls = false
 }
 
 class AppPreferences(
@@ -47,23 +89,9 @@ class AppPreferences(
                 throw error
             }
         }
-        .map { prefs ->
-            val account = prefs[KEY_SERVER_URL]?.takeIf { it.isNotBlank() }?.let { serverUrl ->
-                AccountInfo(
-                    serverUrl = serverUrl,
-                    username = prefs[KEY_USERNAME].orEmpty(),
-                    displayName = prefs[KEY_DISPLAY_NAME].orEmpty(),
-                    name = prefs[KEY_USER_NAME].orEmpty(),
-                )
-            }
-            UserPreferences(
-                themeMode = parseThemeMode(prefs[KEY_THEME_MODE]),
-                monetEnabled = prefs[KEY_MONET_ENABLED] ?: false,
-                account = account,
-                memoSortField = MemoSortField.fromStorage(prefs[KEY_MEMO_SORT_FIELD]),
-                memoSortDescending = prefs[KEY_MEMO_SORT_DESCENDING] ?: true,
-            )
-        }
+        .map { prefs -> prefs.toUserPreferences() }
+
+    suspend fun snapshot(): UserPreferences = preferences.first()
 
     suspend fun setThemeMode(mode: AppThemeMode) {
         dataStore.edit { prefs -> prefs[KEY_THEME_MODE] = mode.name }
@@ -78,6 +106,103 @@ class AppPreferences(
             prefs[KEY_MEMO_SORT_FIELD] = field.storageKey
             prefs[KEY_MEMO_SORT_DESCENDING] = descending
         }
+    }
+
+    suspend fun setTypography(
+        uiFontSize: Int,
+        editorFontSize: Int,
+        noteFontSize: Int,
+        preserveLineBreaks: Boolean,
+        collapseHeightDp: Int? = null,
+        composerPreview: Boolean? = null,
+    ) {
+        val current = if (collapseHeightDp == null || composerPreview == null) snapshot() else null
+        val resolvedCollapse = collapseHeightDp ?: current?.collapseHeightDp ?: DEFAULT_COLLAPSE_HEIGHT_DP
+        val resolvedPreview = composerPreview ?: current?.composerPreview ?: false
+        dataStore.edit { prefs ->
+            prefs[KEY_UI_FONT_SIZE] = uiFontSize.coerceIn(MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE)
+            prefs[KEY_EDITOR_FONT_SIZE] =
+                editorFontSize.coerceIn(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE)
+            prefs[KEY_NOTE_FONT_SIZE] = noteFontSize.coerceIn(MIN_NOTE_FONT_SIZE, MAX_NOTE_FONT_SIZE)
+            prefs[KEY_PRESERVE_LINE_BREAKS] = preserveLineBreaks
+            prefs[KEY_COLLAPSE_HEIGHT] = normalizeCollapseHeight(resolvedCollapse)
+            prefs[KEY_COMPOSER_PREVIEW] = resolvedPreview
+        }
+    }
+
+    suspend fun setFontFamily(role: com.brycewg.rememos.domain.model.FontRole, value: String) {
+        val trimmed = value.trim()
+        dataStore.edit { prefs ->
+            val key = when (role) {
+                com.brycewg.rememos.domain.model.FontRole.UI -> KEY_UI_FONT_FAMILY
+                com.brycewg.rememos.domain.model.FontRole.EDITOR -> KEY_EDITOR_FONT_FAMILY
+                com.brycewg.rememos.domain.model.FontRole.NOTE -> KEY_NOTE_FONT_FAMILY
+                com.brycewg.rememos.domain.model.FontRole.CODE -> KEY_CODE_FONT_FAMILY
+            }
+            if (trimmed.isEmpty()) prefs.remove(key) else prefs[key] = trimmed
+        }
+    }
+
+    suspend fun resetFontFamilies() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_UI_FONT_FAMILY)
+            prefs.remove(KEY_EDITOR_FONT_FAMILY)
+            prefs.remove(KEY_NOTE_FONT_FAMILY)
+            prefs.remove(KEY_CODE_FONT_FAMILY)
+        }
+    }
+
+    suspend fun setWritingPreferences(
+        defaultVisibility: String,
+        preserveLineBreaks: Boolean,
+        collapseHeightDp: Int,
+        composerPreview: Boolean,
+    ) {
+        val visibility = normalizeVisibility(defaultVisibility)
+        dataStore.edit { prefs ->
+            prefs[KEY_DEFAULT_VISIBILITY] = visibility
+            prefs[KEY_PRESERVE_LINE_BREAKS] = preserveLineBreaks
+            prefs[KEY_COLLAPSE_HEIGHT] = normalizeCollapseHeight(collapseHeightDp)
+            prefs[KEY_COMPOSER_PREVIEW] = composerPreview
+        }
+    }
+
+    suspend fun setUpdatePreferences(autoCheck: Boolean, updateCheckUrl: String) {
+        val trimmed = updateCheckUrl.trim()
+        dataStore.edit { prefs ->
+            prefs[KEY_AUTO_CHECK_UPDATE] = autoCheck
+            if (trimmed.isEmpty()) prefs.remove(KEY_UPDATE_CHECK_URL) else prefs[KEY_UPDATE_CHECK_URL] = trimmed
+        }
+    }
+
+    suspend fun setAiPreferences(
+        public: AiConfigPublic,
+        secrets: AiSecretCiphertexts,
+    ) {
+        val clean = public.copy(
+            polishPresets = normalizePolishPresets(public.polishPresets),
+        )
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_PUBLIC] = preferencesJson.encodeToString(clean)
+            if (secrets.chatKeyCipher.isNullOrBlank()) {
+                prefs.remove(KEY_AI_CHAT_KEY_CIPHER)
+            } else {
+                prefs[KEY_AI_CHAT_KEY_CIPHER] = secrets.chatKeyCipher
+            }
+            if (secrets.embeddingKeyCipher.isNullOrBlank()) {
+                prefs.remove(KEY_AI_EMBEDDING_KEY_CIPHER)
+            } else {
+                prefs[KEY_AI_EMBEDDING_KEY_CIPHER] = secrets.embeddingKeyCipher
+            }
+        }
+    }
+
+    suspend fun readAiSecrets(): AiSecretCiphertexts {
+        val prefs = dataStore.data.first()
+        return AiSecretCiphertexts(
+            chatKeyCipher = prefs[KEY_AI_CHAT_KEY_CIPHER],
+            embeddingKeyCipher = prefs[KEY_AI_EMBEDDING_KEY_CIPHER],
+        )
     }
 
     /**
@@ -123,10 +248,9 @@ class AppPreferences(
     }
 
     /**
-     * Atomically clears account metadata and the encrypted PAT. When [dataCleanupPending] is
-     * non-null the local memo cleanup marker is written/cleared in the same edit; null preserves
-     * any existing marker (used when restoring a missing session so a failed logout cleanup can
-     * still be detected and completed before the next login).
+     * Atomically clears account metadata and the encrypted PAT. AI settings and encrypted AI keys
+     * are deliberately preserved across logout. When [dataCleanupPending] is non-null the local
+     * memo cleanup marker is written/cleared in the same edit; null preserves any existing marker.
      */
     suspend fun clearSession(dataCleanupPending: Boolean? = null) {
         dataStore.edit { prefs ->
@@ -161,8 +285,59 @@ class AppPreferences(
         }
     }
 
+    private fun Preferences.toUserPreferences(): UserPreferences {
+        val account = this[KEY_SERVER_URL]?.takeIf { it.isNotBlank() }?.let { serverUrl ->
+            AccountInfo(
+                serverUrl = serverUrl,
+                username = this[KEY_USERNAME].orEmpty(),
+                displayName = this[KEY_DISPLAY_NAME].orEmpty(),
+                name = this[KEY_USER_NAME].orEmpty(),
+            )
+        }
+        return UserPreferences(
+            themeMode = parseThemeMode(this[KEY_THEME_MODE]),
+            monetEnabled = this[KEY_MONET_ENABLED] ?: false,
+            account = account,
+            memoSortField = MemoSortField.fromStorage(this[KEY_MEMO_SORT_FIELD]),
+            memoSortDescending = this[KEY_MEMO_SORT_DESCENDING] ?: true,
+            uiFontSize = (this[KEY_UI_FONT_SIZE] ?: DEFAULT_UI_FONT_SIZE)
+                .coerceIn(MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE),
+            editorFontSize = (this[KEY_EDITOR_FONT_SIZE] ?: DEFAULT_EDITOR_FONT_SIZE)
+                .coerceIn(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE),
+            noteFontSize = (this[KEY_NOTE_FONT_SIZE] ?: DEFAULT_NOTE_FONT_SIZE)
+                .coerceIn(MIN_NOTE_FONT_SIZE, MAX_NOTE_FONT_SIZE),
+            uiFontFamily = this[KEY_UI_FONT_FAMILY]?.trim().orEmpty(),
+            editorFontFamily = this[KEY_EDITOR_FONT_FAMILY]?.trim().orEmpty(),
+            noteFontFamily = this[KEY_NOTE_FONT_FAMILY]?.trim().orEmpty(),
+            codeFontFamily = this[KEY_CODE_FONT_FAMILY]?.trim().orEmpty(),
+            preserveLineBreaks = this[KEY_PRESERVE_LINE_BREAKS] ?: true,
+            collapseHeightDp = normalizeCollapseHeight(this[KEY_COLLAPSE_HEIGHT] ?: DEFAULT_COLLAPSE_HEIGHT_DP),
+            defaultVisibility = normalizeVisibility(this[KEY_DEFAULT_VISIBILITY].orEmpty()),
+            composerPreview = this[KEY_COMPOSER_PREVIEW] ?: false,
+            autoCheckUpdate = this[KEY_AUTO_CHECK_UPDATE] ?: true,
+            updateCheckUrl = this[KEY_UPDATE_CHECK_URL]?.trim().orEmpty(),
+            aiPublic = parseAiPublic(this[KEY_AI_PUBLIC]),
+        )
+    }
+
     private fun parseThemeMode(raw: String?): AppThemeMode =
         AppThemeMode.entries.firstOrNull { it.name == raw } ?: AppThemeMode.FollowSystem
+
+    private fun parseAiPublic(raw: String?): AiConfigPublic {
+        if (raw.isNullOrBlank()) return AiConfigPublic()
+        return try {
+            val parsed = preferencesJson.decodeFromString<AiConfigPublic>(raw)
+            parsed.copy(
+                polishPresets = if (parsed.polishPresets.isEmpty()) {
+                    defaultPolishPresets()
+                } else {
+                    normalizePolishPresets(parsed.polishPresets)
+                },
+            )
+        } catch (_: Exception) {
+            AiConfigPublic()
+        }
+    }
 
     companion object {
         internal const val KEY_THEME_MODE_NAME = "theme_mode"
@@ -184,5 +359,36 @@ class AppPreferences(
         val KEY_USER_NAME = stringPreferencesKey(KEY_USER_NAME_NAME)
         internal val KEY_LOCAL_DATA_CLEANUP_PENDING_NAME = "local_data_cleanup_pending"
         internal val KEY_LOCAL_DATA_CLEANUP_PENDING = booleanPreferencesKey(KEY_LOCAL_DATA_CLEANUP_PENDING_NAME)
+
+        val KEY_UI_FONT_SIZE = intPreferencesKey("ui_font_size")
+        val KEY_EDITOR_FONT_SIZE = intPreferencesKey("editor_font_size")
+        val KEY_NOTE_FONT_SIZE = intPreferencesKey("note_font_size")
+        val KEY_UI_FONT_FAMILY = stringPreferencesKey("ui_font_family")
+        val KEY_EDITOR_FONT_FAMILY = stringPreferencesKey("editor_font_family")
+        val KEY_NOTE_FONT_FAMILY = stringPreferencesKey("note_font_family")
+        val KEY_CODE_FONT_FAMILY = stringPreferencesKey("code_font_family")
+        val KEY_PRESERVE_LINE_BREAKS = booleanPreferencesKey("preserve_line_breaks")
+        val KEY_COLLAPSE_HEIGHT = intPreferencesKey("collapse_height_dp")
+        val KEY_DEFAULT_VISIBILITY = stringPreferencesKey("default_visibility")
+        val KEY_COMPOSER_PREVIEW = booleanPreferencesKey("composer_preview")
+        val KEY_AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
+        val KEY_UPDATE_CHECK_URL = stringPreferencesKey("update_check_url")
+        val KEY_AI_PUBLIC = stringPreferencesKey("ai_config_public")
+        internal val KEY_AI_CHAT_KEY_CIPHER_NAME = "ai_chat_api_key_cipher"
+        internal val KEY_AI_EMBEDDING_KEY_CIPHER_NAME = "ai_embedding_api_key_cipher"
+        internal val KEY_AI_CHAT_KEY_CIPHER = stringPreferencesKey(KEY_AI_CHAT_KEY_CIPHER_NAME)
+        internal val KEY_AI_EMBEDDING_KEY_CIPHER = stringPreferencesKey(KEY_AI_EMBEDDING_KEY_CIPHER_NAME)
     }
+}
+
+fun normalizeCollapseHeight(value: Int): Int = when {
+    value <= 0 -> 0
+    value < 140 -> 140
+    value > 1600 -> 1600
+    else -> value
+}
+
+fun normalizeVisibility(raw: String): String {
+    val value = raw.trim().uppercase()
+    return if (value in setOf("PRIVATE", "PROTECTED", "PUBLIC")) value else "PRIVATE"
 }

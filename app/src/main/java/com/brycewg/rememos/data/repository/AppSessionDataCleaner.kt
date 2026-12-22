@@ -13,11 +13,19 @@ class AppSessionDataCleaner(
     private val syncManager: MemoSyncManager,
     private val imageCacheManager: ImageCacheCleaner,
     private val draftFiles: AttachmentFileStore? = null,
+    private val embeddingManager: com.brycewg.rememos.data.embedding.EmbeddingManager? = null,
 ) : SessionDataCleaner {
     override suspend fun cancelSyncAndClearAll(): Boolean {
         // Block new writes and wait for in-flight mutations to finish their rollback before the
         // database is wiped, so a late finalize cannot upsert the old account's content.
         writeCoordinator.disableWritesAndCancelAndJoin()
+        try {
+            embeddingManager?.cancelAndJoin()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Embedding cancellation is best effort before clearing local data.
+        }
         val cleared = syncManager.cancelSyncAndClearAll()
         try {
             withContext(Dispatchers.IO) { imageCacheManager.clear() }

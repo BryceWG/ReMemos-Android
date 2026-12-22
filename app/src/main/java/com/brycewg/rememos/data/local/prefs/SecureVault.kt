@@ -37,6 +37,13 @@ interface PatVault {
     suspend fun loadPat(): PatLoadResult
 }
 
+/** Generic additional-authenticated-data encryption backed by the same Android Keystore key. */
+interface SecretCipher {
+    suspend fun encryptSecret(associatedData: String, plaintext: String): String?
+
+    suspend fun decryptSecret(associatedData: String, ciphertext: String): String?
+}
+
 /**
  * Encrypts the Memos PAT with Tink AEAD backed by a hardware-protected Android Keystore key.
  *
@@ -54,7 +61,56 @@ interface PatVault {
  */
 class SecureVault(
     private val dataStore: DataStore<Preferences>,
-) : PatVault {
+) : PatVault, SecretCipher {
+    override suspend fun encryptSecret(associatedData: String, plaintext: String): String? {
+        if (plaintext.isEmpty()) return null
+        return try {
+            withContext(Dispatchers.IO) {
+                val aead = synchronized(KEY_LOCK) {
+                    if (!AndroidKeystore.hasKey(KEY_ALIAS)) {
+                        AndroidKeystore.generateNewAes256GcmKey(KEY_ALIAS)
+                    }
+                    AndroidKeystore.getAead(KEY_ALIAS)
+                }
+                val ciphertext = aead.encrypt(
+                    plaintext.toByteArray(Charsets.UTF_8),
+                    associatedData.toByteArray(Charsets.UTF_8),
+                )
+                Base64.getEncoder().encodeToString(ciphertext)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    override suspend fun decryptSecret(associatedData: String, ciphertext: String): String? {
+        if (ciphertext.isBlank()) return null
+        val decoded = try {
+            Base64.getDecoder().decode(ciphertext)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (decoded.size < MIN_CIPHERTEXT_LENGTH) return null
+        return try {
+            withContext(Dispatchers.IO) {
+                val aead = synchronized(KEY_LOCK) {
+                    if (!AndroidKeystore.hasKey(KEY_ALIAS)) return@synchronized null
+                    AndroidKeystore.getAead(KEY_ALIAS)
+                } ?: return@withContext null
+                val plaintext = aead.decrypt(
+                    decoded,
+                    associatedData.toByteArray(Charsets.UTF_8),
+                ).toString(Charsets.UTF_8)
+                plaintext.ifBlank { null }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
     override suspend fun encryptPat(token: String): String? {
         val normalized = token.trim()
         if (normalized.isEmpty()) return null

@@ -31,6 +31,7 @@ import com.brycewg.rememos.ui.attachments.AttachmentsPage
 import com.brycewg.rememos.ui.calendar.CalendarPage
 import com.brycewg.rememos.ui.notes.NotesPage
 import com.brycewg.rememos.ui.notes.NotesViewModel
+import com.brycewg.rememos.ui.settings.SettingsGroup
 import com.brycewg.rememos.ui.settings.SettingsPage
 import com.brycewg.rememos.ui.theme.ThemePreferences
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -72,6 +73,7 @@ fun AppShell(
     onOpenEditor: (String) -> Unit,
     onNewMemo: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenSettingsGroup: (SettingsGroup) -> Unit = {},
     pendingMessage: String? = null,
     onPendingMessageShown: () -> Unit = {},
 ) {
@@ -166,6 +168,7 @@ fun AppShell(
                             account = account,
                             drafts = drafts,
                             onLogout = onLogout,
+                            onOpenGroup = onOpenSettingsGroup,
                             contentPadding = pageContentPadding,
                         )
                     }
