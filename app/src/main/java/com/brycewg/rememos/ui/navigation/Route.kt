@@ -7,6 +7,10 @@ import top.yukonga.miuix.kmp.nav.core.NavKey
 @Serializable
 sealed interface Route : NavKey {
     @Serializable
+    @SerialName("login")
+    data object Login : Route
+
+    @Serializable
     @SerialName("shell")
     data object Shell : Route
 

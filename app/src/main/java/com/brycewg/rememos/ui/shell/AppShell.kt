@@ -3,27 +3,34 @@ package com.brycewg.rememos.ui.shell
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
+import com.brycewg.rememos.domain.model.AccountInfo
+import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.ui.attachments.AttachmentsPage
 import com.brycewg.rememos.ui.calendar.CalendarPage
 import com.brycewg.rememos.ui.notes.NotesPage
 import com.brycewg.rememos.ui.settings.SettingsPage
 import com.brycewg.rememos.ui.theme.ThemePreferences
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
-import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Notes
@@ -42,6 +49,10 @@ enum class ShellDestination(@StringRes val labelRes: Int) {
 @Composable
 fun AppShell(
     themePreferences: ThemePreferences,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onMonetEnabledChange: (Boolean) -> Unit,
+    account: AccountInfo,
+    onLogout: () -> Unit,
     onOpenDetail: (String) -> Unit,
 ) {
     val destinations = remember { ShellDestination.entries }
@@ -55,46 +66,64 @@ fun AppShell(
             MiuixIcons.Symbol.Settings.toImageVector(),
         )
     }
+    val backdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = Color.Transparent,
-        contentWindowInsets = WindowInsets(0),
-        bottomBar = {
-            Box(Modifier.fillMaxWidth()) {
-                FloatingNavigationBar {
-                    destinations.forEachIndexed { index, destination ->
-                        FloatingNavigationBarItem(
-                            selected = selection.selectedIndex == index,
-                            onClick = { selection.select(index) },
-                            icon = icons[index],
-                            label = stringResource(destination.labelRes),
-                        )
-                    }
-                }
-            }
-        },
-    ) { innerPadding ->
+    val bottomInset = with(LocalDensity.current) {
+        maxOf(
+            24.dp,
+            WindowInsets.navigationBars.getBottom(this).toDp(),
+            WindowInsets.displayCutout.getBottom(this).toDp(),
+            WindowInsets.captionBar.getBottom(this).toDp(),
+        )
+    }
+    val pageContentPadding = PaddingValues(
+        bottom = GlassNavigationBarDefaults.Height + bottomInset + 12.dp,
+    )
+    val navigationItems = destinations.mapIndexed { index, destination ->
+        val label = stringResource(destination.labelRes)
+        GlassNavigationItem(
+            icon = icons[index],
+            label = label,
+            contentDescription = label,
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .layerBackdrop(backdrop)
                 .background(MiuixTheme.colorScheme.surface),
         ) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding),
+                modifier = Modifier.fillMaxSize(),
                 overscrollEffect = null,
             ) { index ->
                 when (destinations[index]) {
-                    ShellDestination.Notes -> NotesPage(onOpenDetail = onOpenDetail)
-                    ShellDestination.Calendar -> CalendarPage()
-                    ShellDestination.Attachments -> AttachmentsPage()
-                    ShellDestination.Settings -> SettingsPage(themePreferences = themePreferences)
+                    ShellDestination.Notes -> NotesPage(
+                        onOpenDetail = onOpenDetail,
+                        contentPadding = pageContentPadding,
+                    )
+                    ShellDestination.Calendar -> CalendarPage(contentPadding = pageContentPadding)
+                    ShellDestination.Attachments -> AttachmentsPage(contentPadding = pageContentPadding)
+                    ShellDestination.Settings -> SettingsPage(
+                        themePreferences = themePreferences,
+                        onThemeModeChange = onThemeModeChange,
+                        onMonetEnabledChange = onMonetEnabledChange,
+                        account = account,
+                        onLogout = onLogout,
+                        contentPadding = pageContentPadding,
+                    )
                 }
             }
         }
+        GlassNavigationBar(
+            items = navigationItems,
+            selectedIndex = selection.selectedIndex,
+            onSelect = { index -> selection.select(index) },
+            backdrop = backdrop,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }

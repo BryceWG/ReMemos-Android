@@ -1,6 +1,9 @@
 package com.brycewg.rememos.ui.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,18 +12,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
-import com.brycewg.rememos.ui.theme.AppThemeMode
+import com.brycewg.rememos.domain.model.AccountInfo
+import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.ui.theme.ThemePreferences
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -28,9 +42,17 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
-fun SettingsPage(themePreferences: ThemePreferences) {
+fun SettingsPage(
+    themePreferences: ThemePreferences,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onMonetEnabledChange: (Boolean) -> Unit,
+    account: AccountInfo,
+    onLogout: () -> Unit,
+    contentPadding: PaddingValues = PaddingValues(),
+) {
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
+    var showLogoutDialog by remember { mutableStateOf(false) }
     val themeModeOptions = listOf(
         stringResource(R.string.settings_theme_mode_system),
         stringResource(R.string.settings_theme_mode_light),
@@ -47,50 +69,107 @@ fun SettingsPage(themePreferences: ThemePreferences) {
             )
         },
     ) { innerPadding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .scrollEndHaptic()
-                .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            overscrollEffect = null,
-            contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding(),
-                bottom = innerPadding.calculateBottomPadding(),
-            ),
-        ) {
-            item(key = "settings-appearance") {
-                SmallTitle(text = stringResource(R.string.settings_appearance))
-            }
-            item(key = "settings-appearance-card") {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    OverlayDropdownPreference(
-                        items = themeModeOptions,
-                        selectedIndex = themePreferences.mode.ordinal,
-                        onSelectedIndexChange = { index ->
-                            themePreferences.mode = AppThemeMode.entries[index]
-                        },
-                        title = stringResource(R.string.settings_theme_mode_title),
-                        summary = stringResource(R.string.settings_theme_mode_summary),
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.settings_monet_title),
-                        summary = stringResource(R.string.settings_monet_summary),
-                        checked = themePreferences.monetEnabled,
-                        onCheckedChange = { checked ->
-                            themePreferences.monetEnabled = checked
-                        },
-                    )
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scrollEndHaptic()
+                    .overScrollVertical()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                overscrollEffect = null,
+                contentPadding = PaddingValues(
+                    top = innerPadding.calculateTopPadding() + contentPadding.calculateTopPadding(),
+                    bottom = innerPadding.calculateBottomPadding() +
+                        contentPadding.calculateBottomPadding() + 12.dp,
+                ),
+            ) {
+                item(key = "settings-account") {
+                    SmallTitle(text = stringResource(R.string.settings_account))
+                }
+                item(key = "settings-account-card") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
+                        BasicComponent(
+                            title = stringResource(R.string.settings_account_username),
+                            summary = account.username,
+                        )
+                        BasicComponent(
+                            title = stringResource(R.string.settings_account_server),
+                            summary = account.serverUrl,
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.settings_logout),
+                            titleColor = BasicComponentDefaults.titleColor(
+                                color = MiuixTheme.colorScheme.error,
+                            ),
+                            onClick = { showLogoutDialog = true },
+                        )
+                    }
+                }
+                item(key = "settings-appearance") {
+                    SmallTitle(text = stringResource(R.string.settings_appearance))
+                }
+                item(key = "settings-appearance-card") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
+                        OverlayDropdownPreference(
+                            items = themeModeOptions,
+                            selectedIndex = AppThemeMode.entries.indexOf(themePreferences.mode),
+                            onSelectedIndexChange = { index ->
+                                onThemeModeChange(AppThemeMode.entries[index])
+                            },
+                            title = stringResource(R.string.settings_theme_mode_title),
+                            summary = stringResource(R.string.settings_theme_mode_summary),
+                        )
+                        SwitchPreference(
+                            title = stringResource(R.string.settings_monet_title),
+                            summary = stringResource(R.string.settings_monet_summary),
+                            checked = themePreferences.monetEnabled,
+                            onCheckedChange = { checked ->
+                                onMonetEnabledChange(checked)
+                            },
+                        )
+                    }
+                }
+                item(key = "settings-bottom-spacer") {
+                    Spacer(Modifier.height(12.dp))
                 }
             }
-            item(key = "settings-bottom-spacer") {
-                Spacer(Modifier.height(12.dp))
+
+            OverlayDialog(
+                show = showLogoutDialog,
+                title = stringResource(R.string.settings_logout_title),
+                summary = stringResource(R.string.settings_logout_summary),
+                onDismissRequest = { showLogoutDialog = false },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.settings_logout_cancel),
+                        onClick = { showLogoutDialog = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        text = stringResource(R.string.settings_logout_confirm),
+                        onClick = {
+                            showLogoutDialog = false
+                            onLogout()
+                        },
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }

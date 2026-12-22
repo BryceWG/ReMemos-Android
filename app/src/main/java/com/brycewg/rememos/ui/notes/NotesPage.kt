@@ -59,10 +59,34 @@ private val SampleMemos = listOf(
         tagRes = R.string.notes_sample_3_tag,
         timeRes = R.string.notes_sample_3_time,
     ),
+    SampleMemo(
+        name = "sample-reading",
+        titleRes = R.string.notes_sample_4_title,
+        contentRes = R.string.notes_sample_4_content,
+        tagRes = R.string.notes_sample_4_tag,
+        timeRes = R.string.notes_sample_4_time,
+    ),
+    SampleMemo(
+        name = "sample-trip",
+        titleRes = R.string.notes_sample_5_title,
+        contentRes = R.string.notes_sample_5_content,
+        tagRes = R.string.notes_sample_5_tag,
+        timeRes = R.string.notes_sample_5_time,
+    ),
+    SampleMemo(
+        name = "sample-weekly",
+        titleRes = R.string.notes_sample_6_title,
+        contentRes = R.string.notes_sample_6_content,
+        tagRes = R.string.notes_sample_6_tag,
+        timeRes = R.string.notes_sample_6_time,
+    ),
 )
 
 @Composable
-fun NotesPage(onOpenDetail: (String) -> Unit) {
+fun NotesPage(
+    onOpenDetail: (String) -> Unit,
+    contentPadding: PaddingValues = PaddingValues(),
+) {
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
 
@@ -85,8 +109,9 @@ fun NotesPage(onOpenDetail: (String) -> Unit) {
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             overscrollEffect = null,
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding(),
-                bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                top = innerPadding.calculateTopPadding() + contentPadding.calculateTopPadding(),
+                bottom = innerPadding.calculateBottomPadding() +
+                    contentPadding.calculateBottomPadding() + 12.dp,
             ),
         ) {
             item(key = "section-demo") {

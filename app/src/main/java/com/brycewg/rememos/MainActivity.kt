@@ -5,14 +5,27 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.brycewg.rememos.data.local.prefs.AppPreferences
+import com.brycewg.rememos.data.local.prefs.UserPreferences
+import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.ui.navigation.AppRoot
 import com.brycewg.rememos.ui.theme.ReMemosTheme
 import com.brycewg.rememos.ui.theme.ThemePreferences
+import kotlinx.coroutines.launch
+import org.koin.core.context.GlobalContext
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class MainActivity : ComponentActivity() {
@@ -20,20 +33,55 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val themePreferences = remember { ThemePreferences() }
-            ReMemosTheme(preferences = themePreferences) {
-                val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
-                val view = LocalView.current
-                if (!view.isInEditMode) {
-                    SideEffect {
-                        val window = (view.context as Activity).window
-                        WindowCompat.getInsetsController(window, view).apply {
-                            isAppearanceLightStatusBars = !isDark
-                            isAppearanceLightNavigationBars = !isDark
-                        }
-                    }
+            val appPreferences = remember { GlobalContext.get().get<AppPreferences>() }
+            val accountRepository = remember { GlobalContext.get().get<AccountRepository>() }
+            val scope = rememberCoroutineScope()
+            val storedPreferences by appPreferences.preferences.collectAsStateWithLifecycle(
+                initialValue = null as UserPreferences?,
+            )
+            val current = storedPreferences
+            if (current == null) {
+                val loadingTheme = remember { ThemePreferences() }
+                ReMemosTheme(preferences = loadingTheme) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MiuixTheme.colorScheme.surface),
+                    )
                 }
-                AppRoot(themePreferences = themePreferences)
+            } else {
+                val themePreferences = ThemePreferences(
+                    mode = current.themeMode,
+                    monetEnabled = current.monetEnabled,
+                )
+                ReMemosTheme(preferences = themePreferences) {
+                    SystemBarAppearance()
+                    AppRoot(
+                        themePreferences = themePreferences,
+                        onThemeModeChange = { mode ->
+                            scope.launch { appPreferences.setThemeMode(mode) }
+                        },
+                        onMonetEnabledChange = { enabled ->
+                            scope.launch { appPreferences.setMonetEnabled(enabled) }
+                        },
+                        accountRepository = accountRepository,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemBarAppearance() {
+    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as Activity).window
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !isDark
+                isAppearanceLightNavigationBars = !isDark
             }
         }
     }
