@@ -44,6 +44,7 @@ import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.domain.model.formatMemoDate
 import com.brycewg.rememos.ui.markdown.MarkdownContent
+import com.brycewg.rememos.ui.share.ShareCardDialog
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -68,6 +69,7 @@ fun DetailPage(
     accountKey: String,
     name: String,
     baseUrl: String,
+    authorName: String = "ReMemos",
     currentUserResource: String,
     localStore: MemoLocalStore,
     taskToggleService: MemoTaskToggleService,
@@ -107,6 +109,7 @@ fun DetailPage(
     var lightboxIndex by rememberSaveable { mutableIntStateOf(0) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showVisibilityDialog by rememberSaveable { mutableStateOf(false) }
+    var showShareDialog by rememberSaveable { mutableStateOf(false) }
     val loadedMemo = (state as? DetailUiState.Loaded)?.memo
     val lightboxImages = remember(loadedMemo?.attachments) {
         loadedMemo?.attachments?.filter { it.isImage }.orEmpty()
@@ -141,6 +144,10 @@ fun DetailPage(
                 },
                 actions = {
                     loadedMemo?.let { memo ->
+                        TextButton(
+                            text = "分享图片",
+                            onClick = { showShareDialog = true },
+                        )
                         IconButton(
                             onClick = {
                                 clipboard.setPrimaryClip(ClipData.newPlainText("memo", memo.content))
@@ -272,6 +279,18 @@ fun DetailPage(
             }
         }
     }
+
+    ShareCardDialog(
+        show = showShareDialog && loadedMemo != null,
+        memo = loadedMemo,
+        baseUrl = baseUrl,
+        authorName = authorName,
+        clientProvider = clientProvider,
+        onDismiss = { showShareDialog = false },
+        onMessage = { message ->
+            scope.launch { snackbarHostState.showSnackbar(message) }
+        },
+    )
         }
     }
 }

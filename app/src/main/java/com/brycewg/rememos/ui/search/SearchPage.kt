@@ -35,6 +35,7 @@ import com.brycewg.rememos.R
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.ui.notes.memoMetaLine
+import com.brycewg.rememos.ui.services.LocalReMemosServices
 import com.brycewg.rememos.data.local.MemoLocalStore
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -58,9 +59,14 @@ fun SearchPage(
     onBack: () -> Unit,
     onOpenDetail: (String) -> Unit,
 ) {
+    val services = LocalReMemosServices.current
     val viewModel: SearchViewModel = viewModel(
         key = "search-${account.accountKey()}",
-        factory = SearchViewModel.factory(account, localStore),
+        factory = SearchViewModel.factory(
+            account = account,
+            localStore = localStore,
+            embeddingManager = services.embeddingManager,
+        ),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var expanded by remember { mutableStateOf(false) }
@@ -98,13 +104,43 @@ fun SearchPage(
                 onSearch = { expanded = false },
                 expanded = expanded,
                 onExpandedChange = { expanded = it },
-                label = "搜索关键词或输入 #标签（例如 #日记/学习 笔记）",
+                label = if (state.mode == SearchMode.SEMANTIC) {
+                    "输入自然语言描述进行语义搜索"
+                } else {
+                    "搜索关键词或输入 #标签（例如 #日记/学习 笔记）"
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             )
 
-            if (state.tagSuggestions.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TextButton(
+                    text = "关键词搜索",
+                    onClick = { viewModel.setMode(SearchMode.KEYWORD) },
+                    colors = if (state.mode == SearchMode.KEYWORD) {
+                        top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary()
+                    } else {
+                        top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColors()
+                    },
+                )
+                TextButton(
+                    text = "AI 语义搜索",
+                    onClick = { viewModel.setMode(SearchMode.SEMANTIC) },
+                    colors = if (state.mode == SearchMode.SEMANTIC) {
+                        top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary()
+                    } else {
+                        top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColors()
+                    },
+                )
+            }
+
+            if (state.mode == SearchMode.KEYWORD && state.tagSuggestions.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -140,7 +176,11 @@ fun SearchPage(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "输入关键词或 #标签 搜索本地笔记",
+                            text = if (state.mode == SearchMode.SEMANTIC) {
+                                "输入自然语言，使用本地向量计算语义相似度"
+                            } else {
+                                "输入关键词或 #标签 搜索本地笔记"
+                            },
                             style = MiuixTheme.textStyles.body1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -164,19 +204,35 @@ fun SearchPage(
                 }
                 state.results.isEmpty() -> {
                     Box(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "没有找到匹配的笔记",
+                            text = if (state.mode == SearchMode.SEMANTIC && !state.semanticError.isNullOrBlank()) {
+                                state.semanticError.orEmpty()
+                            } else if (state.mode == SearchMode.SEMANTIC) {
+                                "没有找到语义相关的笔记"
+                            } else {
+                                "没有找到匹配的笔记"
+                            },
                             style = MiuixTheme.textStyles.body1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            color = if (state.mode == SearchMode.SEMANTIC && !state.semanticError.isNullOrBlank()) {
+                                MiuixTheme.colorScheme.error
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            },
                         )
                     }
                 }
                 else -> {
                     Text(
-                        text = "匹配结果（${state.results.size}）",
+                        text = if (state.mode == SearchMode.SEMANTIC) {
+                            "语义匹配结果（Top ${state.results.size}）"
+                        } else {
+                            "匹配结果（${state.results.size}）"
+                        },
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),

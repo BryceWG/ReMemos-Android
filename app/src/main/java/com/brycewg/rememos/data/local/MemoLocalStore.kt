@@ -101,6 +101,14 @@ interface MemoLocalStore {
 
     suspend fun getAllForAccount(accountKey: String): List<MemoEntity>
 
+    /** Non-archived memo names only; used by semantic search without loading memo bodies. */
+    suspend fun getActiveMemoNames(accountKey: String): Set<String> =
+        getAllForAccount(accountKey)
+            .asSequence()
+            .filterNot { it.state.equals("ARCHIVED", ignoreCase = true) }
+            .map { it.name }
+            .toSet()
+
     /**
      * Writes an optimistic content change and an `UPDATE_CONTENT` pending op atomically.
      * The pending op protects the row from an in-flight full sync's older snapshot.
@@ -240,6 +248,9 @@ class RoomMemoLocalStore(
     override suspend fun getAllForAccount(accountKey: String): List<MemoEntity> =
         memoDao.getAllForAccount(accountKey)
 
+    override suspend fun getActiveMemoNames(accountKey: String): Set<String> =
+        memoDao.getActiveNamesForAccount(accountKey).toSet()
+
     override suspend fun setOptimisticContent(
         accountKey: String,
         name: String,
@@ -278,6 +289,7 @@ class RoomMemoLocalStore(
     override suspend fun deleteMemoOptimistic(accountKey: String, name: String, changedAtMs: Long) {
         database.withWriteTransaction {
             memoDao.deleteByName(accountKey, name)
+            database.embeddingDao().deleteByMemo(accountKey, name)
             pendingOpDao.deleteAllForTarget(accountKey, name)
             pendingOpDao.upsert(
                 PendingOpEntity(
@@ -301,6 +313,11 @@ class RoomMemoLocalStore(
         database.withWriteTransaction {
             if (entity != null) {
                 memoDao.upsert(entity.copy(accountKey = accountKey, syncStatus = SYNC_STATUS_SYNCED))
+                if (entity.state.equals("ARCHIVED", ignoreCase = true)) {
+                    database.embeddingDao().deleteByMemo(accountKey, name)
+                }
+            } else {
+                database.embeddingDao().deleteByMemo(accountKey, name)
             }
             pendingOpDao.deleteAllForTarget(accountKey, name)
         }
@@ -346,6 +363,9 @@ class RoomMemoLocalStore(
                     memoDao.deleteByNames(accountKey, batch)
                 }
             }
+            // Embeddings for deleted or archived notes are cleared outside the embedding manager
+            // transactionally; normal notes stay indexed and get refreshed incrementally later.
+            database.embeddingDao().deleteOrphans(accountKey)
             memoDao.upsertSyncMetadata(
                 SyncMetadataEntity(accountKey = accountKey, lastSyncedAtEpochMs = syncedAtEpochMs),
             )
@@ -355,6 +375,7 @@ class RoomMemoLocalStore(
     override suspend fun clearAllData() {
         database.withWriteTransaction {
             database.draftDao().deleteAll()
+            database.embeddingDao().deleteAll()
             pendingOpDao.deleteAll()
             memoDao.deleteAll()
             memoDao.deleteAllSyncMetadata()

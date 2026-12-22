@@ -9,29 +9,41 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.brycewg.rememos.data.ai.AiConfigRepository
 import com.brycewg.rememos.data.attachments.AttachmentFileStore
+import com.brycewg.rememos.data.embedding.EmbeddingManager
+import com.brycewg.rememos.data.fonts.FontManager
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.local.prefs.AppPreferences
 import com.brycewg.rememos.data.local.prefs.UserPreferences
 import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.data.repository.AttachmentUploadService
-import com.brycewg.rememos.data.repository.MemoBatchService
 import com.brycewg.rememos.data.repository.EditorDraftRepository
+import com.brycewg.rememos.data.repository.MemoBatchService
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
+import com.brycewg.rememos.data.update.UpdateManager
 import com.brycewg.rememos.ui.navigation.AppRoot
+import com.brycewg.rememos.ui.services.LocalReMemosServices
+import com.brycewg.rememos.ui.services.ReMemosServices
 import com.brycewg.rememos.ui.theme.ReMemosTheme
 import com.brycewg.rememos.ui.theme.ThemePreferences
+import com.brycewg.rememos.ui.theme.TypographyPreferences
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -41,22 +53,32 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val appPreferences = remember { GlobalContext.get().get<AppPreferences>() }
-            val accountRepository = remember { GlobalContext.get().get<AccountRepository>() }
-            val memoLocalStore = remember { GlobalContext.get().get<MemoLocalStore>() }
-            val syncManager = remember { GlobalContext.get().get<MemoSyncManager>() }
-            val taskToggleService = remember { GlobalContext.get().get<MemoTaskToggleService>() }
-            val drafts = remember { GlobalContext.get().get<EditorDraftRepository>() }
-            val fileStore = remember { GlobalContext.get().get<AttachmentFileStore>() }
-            val mutationService = remember { GlobalContext.get().get<MemoMutationService>() }
-            val uploadService = remember { GlobalContext.get().get<AttachmentUploadService>() }
-            val batchService = remember { GlobalContext.get().get<MemoBatchService>() }
+            val koin = remember { GlobalContext.get() }
+            val appPreferences = remember { koin.get<AppPreferences>() }
+            val accountRepository = remember { koin.get<AccountRepository>() }
+            val memoLocalStore = remember { koin.get<MemoLocalStore>() }
+            val syncManager = remember { koin.get<MemoSyncManager>() }
+            val taskToggleService = remember { koin.get<MemoTaskToggleService>() }
+            val drafts = remember { koin.get<EditorDraftRepository>() }
+            val fileStore = remember { koin.get<AttachmentFileStore>() }
+            val mutationService = remember { koin.get<MemoMutationService>() }
+            val uploadService = remember { koin.get<AttachmentUploadService>() }
+            val batchService = remember { koin.get<MemoBatchService>() }
+            val fontManager = remember { koin.get<FontManager>() }
+            val aiConfigRepository = remember { koin.get<AiConfigRepository>() }
+            val embeddingManager = remember { koin.get<EmbeddingManager>() }
+            val updateManager = remember { koin.get<UpdateManager>() }
             val scope = rememberCoroutineScope()
             val storedPreferences by appPreferences.preferences.collectAsStateWithLifecycle(
                 initialValue = null as UserPreferences?,
             )
+            var aiLoaded by remember { mutableStateOf(false) }
+            LaunchedEffect(aiConfigRepository) {
+                runCatching { aiConfigRepository.load() }
+                aiLoaded = true
+            }
             val current = storedPreferences
-            if (current == null) {
+            if (current == null || !aiLoaded) {
                 val loadingTheme = remember { ThemePreferences() }
                 ReMemosTheme(preferences = loadingTheme) {
                     Box(
@@ -70,27 +92,62 @@ class MainActivity : ComponentActivity() {
                     mode = current.themeMode,
                     monetEnabled = current.monetEnabled,
                 )
-                ReMemosTheme(preferences = themePreferences) {
-                    SystemBarAppearance()
-                    AppRoot(
+                val typographyPreferences = TypographyPreferences(
+                    uiFontSize = current.uiFontSize,
+                    editorFontSize = current.editorFontSize,
+                    noteFontSize = current.noteFontSize,
+                    uiFontFamily = current.uiFontFamily,
+                    editorFontFamily = current.editorFontFamily,
+                    noteFontFamily = current.noteFontFamily,
+                    codeFontFamily = current.codeFontFamily,
+                    preserveLineBreaks = current.preserveLineBreaks,
+                    collapseHeightDp = current.collapseHeightDp,
+                    defaultVisibility = current.defaultVisibility,
+                    composerPreview = current.composerPreview,
+                )
+                val services = remember(
+                    appPreferences,
+                    fontManager,
+                    aiConfigRepository,
+                    embeddingManager,
+                    updateManager,
+                ) {
+                    ReMemosServices(
                         appPreferences = appPreferences,
-                        batchService = batchService,
-                        themePreferences = themePreferences,
-                        onThemeModeChange = { mode ->
-                            scope.launch { appPreferences.setThemeMode(mode) }
-                        },
-                        onMonetEnabledChange = { enabled ->
-                            scope.launch { appPreferences.setMonetEnabled(enabled) }
-                        },
-                        accountRepository = accountRepository,
-                        memoLocalStore = memoLocalStore,
-                        syncManager = syncManager,
-                        taskToggleService = taskToggleService,
-                        drafts = drafts,
-                        fileStore = fileStore,
-                        mutationService = mutationService,
-                        uploadService = uploadService,
+                        fontManager = fontManager,
+                        aiConfigRepository = aiConfigRepository,
+                        embeddingManager = embeddingManager,
+                        updateManager = updateManager,
                     )
+                }
+                ReMemosTheme(
+                    preferences = themePreferences,
+                    typographyPreferences = typographyPreferences,
+                    fontManager = fontManager,
+                ) {
+                    CompositionLocalProvider(LocalReMemosServices provides services) {
+                        SystemBarAppearance()
+                        AppRoot(
+                            appPreferences = appPreferences,
+                            batchService = batchService,
+                            themePreferences = themePreferences,
+                            userPreferences = current,
+                            onThemeModeChange = { mode ->
+                                scope.launch { appPreferences.setThemeMode(mode) }
+                            },
+                            onMonetEnabledChange = { enabled ->
+                                scope.launch { appPreferences.setMonetEnabled(enabled) }
+                            },
+                            accountRepository = accountRepository,
+                            memoLocalStore = memoLocalStore,
+                            syncManager = syncManager,
+                            taskToggleService = taskToggleService,
+                            drafts = drafts,
+                            fileStore = fileStore,
+                            mutationService = mutationService,
+                            uploadService = uploadService,
+                        )
+                    }
                 }
             }
         }

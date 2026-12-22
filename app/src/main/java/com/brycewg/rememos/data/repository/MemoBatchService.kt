@@ -437,8 +437,8 @@ class MemoBatchService(
                             } catch (_: Throwable) {
                                 failed(target.name, "操作失败，请重试")
                             }
-                            val doneCount = done.incrementAndGet()
                             synchronized(progressLock) {
+                                val doneCount = done.incrementAndGet()
                                 if (doneCount > reportedDone) {
                                     reportedDone = doneCount
                                     onProgress(reportedDone, total)

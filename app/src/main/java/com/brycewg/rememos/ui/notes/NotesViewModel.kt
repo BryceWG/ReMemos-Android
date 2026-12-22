@@ -117,6 +117,18 @@ private data class BatchViewState(
     val progress: String?,
 )
 
+private data class PagingState(
+    val filter: MemoListFilter,
+    val sort: MemoSortSettings,
+    val pages: Int,
+    val size: Int,
+)
+
+private data class NotesPagedPrefs(
+    val sort: MemoSortSettings,
+    val pageSize: Int,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class NotesViewModel(
     private val account: AccountInfo,
@@ -144,6 +156,7 @@ class NotesViewModel(
     private val pageCount = MutableStateFlow(
         (savedStateHandle.get<Int>(KEY_PAGES) ?: 1).coerceAtLeast(1),
     )
+    private val pageSize = MutableStateFlow(PAGE_SIZE)
     private val manualRefresh = MutableStateFlow(false)
     private val _expandedNames = MutableStateFlow(
         savedStateHandle.get<ArrayList<String>>(KEY_EXPANDED)
@@ -188,17 +201,21 @@ class NotesViewModel(
         localStore.observeMemoCount(accountKey, filter)
     }
 
-    private val pagesFlow = combine(filterFlow, _sort, pageCount) { filter, sort, pages ->
-        Triple(filter, sort, pages)
-    }.flatMapLatest { (filter, sort, pages) ->
+    private val pagesFlow = combine(filterFlow, _sort, pageCount, pageSize) { filter, sort, pages, size ->
+        PagingState(filter, sort, pages, size)
+    }.flatMapLatest { state ->
+        val filter = state.filter
+        val sort = state.sort
+        val pages = state.pages
+        val size = state.size
         val pageFlows = (0 until pages).map { pageIndex ->
             localStore.observeMemoPage(
                 accountKey = accountKey,
                 filter = filter,
                 sortField = sort.field,
                 descending = sort.descending,
-                pageSize = PAGE_SIZE,
-                offset = pageIndex * PAGE_SIZE,
+                pageSize = size,
+                offset = pageIndex * size,
             )
         }
         if (pageFlows.size == 1) {
@@ -329,11 +346,26 @@ class NotesViewModel(
         }
         if (preferences != null) {
             viewModelScope.launch {
+                var pageSizeInitialized = false
                 preferences.preferences
-                    .map { MemoSortSettings(it.memoSortField, it.memoSortDescending) }
+                    .map {
+                        NotesPagedPrefs(
+                            sort = MemoSortSettings(it.memoSortField, it.memoSortDescending),
+                            pageSize = it.pageSize,
+                        )
+                    }
                     .distinctUntilChanged()
-                    .collect { settings ->
-                        if (settings != _sort.value) _sort.value = settings
+                    .collect { paged ->
+                        if (paged.sort != _sort.value) _sort.value = paged.sort
+                        if (!pageSizeInitialized) {
+                            // Apply the saved page size without throwing away restored paging
+                            // state/page count during process recreation.
+                            pageSizeInitialized = true
+                            pageSize.value = paged.pageSize
+                        } else if (paged.pageSize != pageSize.value) {
+                            pageSize.value = paged.pageSize
+                            resetPaging()
+                        }
                     }
             }
         }

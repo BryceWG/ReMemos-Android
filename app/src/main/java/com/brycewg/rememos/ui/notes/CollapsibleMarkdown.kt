@@ -42,10 +42,13 @@ fun CollapsibleMarkdown(
     onTaskClick: (line: Int, checked: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     tasksEnabled: Boolean = true,
-    maxCollapsedHeight: Dp = DEFAULT_COLLAPSE_HEIGHT_DP.dp,
+    maxCollapsedHeight: Dp? = null,
 ) {
+    val typography = com.brycewg.rememos.ui.theme.LocalReMemosTypography.current
+    val effectiveCollapseHeight = maxCollapsedHeight
+        ?: typography.collapseHeightDp.coerceAtLeast(0).dp
     val density = LocalDensity.current
-    val thresholdPx = with(density) { maxCollapsedHeight.roundToPx() }
+    val thresholdPx = with(density) { effectiveCollapseHeight.roundToPx() }
     val surfaceColor = MiuixTheme.colorScheme.surfaceContainer
     val borderColor = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.28f)
     val textColor = MiuixTheme.colorScheme.onSurfaceSecondary

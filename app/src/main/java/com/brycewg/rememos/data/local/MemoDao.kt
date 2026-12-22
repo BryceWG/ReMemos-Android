@@ -59,6 +59,9 @@ interface MemoDao {
     @Query("SELECT name FROM memos WHERE accountKey = :accountKey")
     suspend fun getNamesForAccount(accountKey: String): List<String>
 
+    @Query("SELECT name FROM memos WHERE accountKey = :accountKey AND state != 'ARCHIVED'")
+    suspend fun getActiveNamesForAccount(accountKey: String): List<String>
+
     @Query(
         """
         SELECT m.* FROM memos m

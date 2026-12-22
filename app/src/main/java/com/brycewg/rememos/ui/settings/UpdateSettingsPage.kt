@@ -1,0 +1,164 @@
+package com.brycewg.rememos.ui.settings
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.brycewg.rememos.BuildConfig
+import com.brycewg.rememos.data.local.prefs.UserPreferences
+import com.brycewg.rememos.data.update.DEFAULT_RELEASES_URL
+import com.brycewg.rememos.data.update.DEFAULT_UPDATE_URL
+import com.brycewg.rememos.data.update.normalizeVersion
+import com.brycewg.rememos.ui.services.LocalReMemosServices
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+fun UpdateSettingsPage(onBack: () -> Unit) {
+    val services = LocalReMemosServices.current
+    val prefs by services.appPreferences.preferences.collectAsStateWithLifecycle(
+        initialValue = UserPreferences(),
+    )
+    val updateState by services.updateManager.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val urlState = rememberTextFieldState(prefs.updateCheckUrl)
+    var lastLoadedUrl by remember { mutableStateOf(prefs.updateCheckUrl) }
+    LaunchedEffect(prefs.updateCheckUrl) {
+        if (prefs.updateCheckUrl != lastLoadedUrl) {
+            lastLoadedUrl = prefs.updateCheckUrl
+            urlState.edit { replace(0, length, prefs.updateCheckUrl) }
+        }
+    }
+
+    fun openUrl(raw: String) {
+        val target = raw.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: DEFAULT_RELEASES_URL
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+        } catch (_: Exception) {
+            // Ignore missing browser.
+        }
+    }
+
+    SettingsSubpageScaffold(
+        title = "版本与更新",
+        onBack = onBack,
+        snackbarHostState = snackbarHostState,
+    ) { innerPadding ->
+        SettingsLazyColumn(innerPadding) {
+            item(key = "update-version") {
+                SettingsSectionTitle("当前版本")
+                SettingsCard {
+                    BasicComponent(
+                        title = "ReMemos Android",
+                        summary = "当前版本 v${BuildConfig.VERSION_NAME}（versionCode ${BuildConfig.VERSION_CODE}）",
+                    )
+                    TextButton(
+                        text = if (updateState.checking) "正在检查..." else "立即检查更新",
+                        onClick = {
+                            if (!updateState.checking) services.updateManager.check(manual = true)
+                        },
+                        enabled = !updateState.checking,
+                    )
+                    if (updateState.statusMessage.isNotBlank()) {
+                        Text(
+                            text = updateState.statusMessage,
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = if (updateState.lastError != null) {
+                                MiuixTheme.colorScheme.error
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            },
+                        )
+                    }
+                    val available = updateState.available
+                    if (available != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "发现新版本 v${normalizeVersion(available.version)}",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.primary,
+                            )
+                            if (available.notes.isNotBlank()) {
+                                SettingsHint(available.notes)
+                            }
+                            TextButton(
+                                text = "前往下载",
+                                onClick = { openUrl(available.downloadUrl) },
+                            )
+                        }
+                    }
+                }
+            }
+            item(key = "update-auto") {
+                SettingsSectionTitle("自动检查")
+                SettingsCard {
+                    SwitchPreference(
+                        title = "启动时自动检查更新",
+                        summary = "开启后启动时静默检测新版本；失败不会打扰，检测到新版本时在笔记顶部提示",
+                        checked = prefs.autoCheckUpdate,
+                        onCheckedChange = { checked ->
+                            scope.launch {
+                                services.appPreferences.setUpdatePreferences(
+                                    autoCheck = checked,
+                                    updateCheckUrl = prefs.updateCheckUrl,
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+            item(key = "update-url") {
+                SettingsSectionTitle("更新源地址")
+                SettingsCard {
+                    SettingsHint("默认地址指向 ReMemos-Android main 分支的 version.json；可填写自定义 HTTPS 或局域网地址。")
+                    TextField(
+                        state = urlState,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = DEFAULT_UPDATE_URL,
+                        useLabelAsPlaceholder = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                    )
+                    TextButton(
+                        text = "保存更新源地址",
+                        onClick = {
+                            scope.launch {
+                                services.appPreferences.setUpdatePreferences(
+                                    autoCheck = prefs.autoCheckUpdate,
+                                    updateCheckUrl = urlState.text.toString(),
+                                )
+                                snackbarHostState.showSnackbar("更新源地址已保存")
+                            }
+                        },
+                    )
+                    SettingsHint("留空即使用内置默认地址。")
+                }
+            }
+        }
+    }
+}

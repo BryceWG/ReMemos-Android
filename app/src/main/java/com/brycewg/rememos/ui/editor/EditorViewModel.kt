@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.brycewg.rememos.data.ai.AiClient
+import com.brycewg.rememos.data.ai.AiException
+import com.brycewg.rememos.data.ai.AiTagSuggestion
+import com.brycewg.rememos.data.ai.sanitizeError
 import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.attachments.DraftLocalFile
 import com.brycewg.rememos.data.attachments.AttachmentTooLargeException
@@ -26,13 +30,18 @@ import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.MemoMutationResult
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.NEW_DRAFT_KEY
+import com.brycewg.rememos.domain.model.AiConfig
+import com.brycewg.rememos.domain.model.PolishPreset
+import com.brycewg.rememos.domain.model.appendTagsToContent
 import com.brycewg.rememos.domain.model.isEditorDirty
 import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
 import com.brycewg.rememos.ui.notes.toUiModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +72,26 @@ data class EditorUiState(
     val draftRestored: Boolean = false,
     val importingAttachments: Int = 0,
     val outcomeUnknown: Boolean = false,
+    val aiBusy: Boolean = false,
+    val aiActionLabel: String = "",
+    val aiTagOpen: Boolean = false,
+    val aiTagLoading: Boolean = false,
+    val aiTagError: String? = null,
+    val aiTagSuggestions: List<AiTagSuggestion> = emptyList(),
+    val aiTagSelected: Set<String> = emptySet(),
+    val aiPendingDecision: AiTextDecision? = null,
+    val aiUndo: AiUndoSnapshot? = null,
+)
+
+data class AiTextDecision(
+    val actionLabel: String,
+    val original: String,
+    val result: String,
+)
+
+data class AiUndoSnapshot(
+    val actionLabel: String,
+    val original: String,
 )
 
 class EditorViewModel(
@@ -76,6 +105,11 @@ class EditorViewModel(
     private val mutationService: MemoMutationService,
     private val uploadService: AttachmentUploadService,
     private val clientProvider: () -> MemosApiClient?,
+    private val defaultVisibility: String = MemosVisibility.PRIVATE,
+    private val aiConfigProvider: () -> AiConfig = { AiConfig() },
+    private val aiClientFactory: (String, String) -> AiClient = { baseUrl, apiKey ->
+        AiClient(baseUrl, apiKey)
+    },
 ) : ViewModel() {
     val isNew: Boolean = targetMemoName == null
     private val draftKey: String = targetMemoName ?: NEW_DRAFT_KEY
@@ -86,7 +120,12 @@ class EditorViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private val _applyTextEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val applyTextEvents: SharedFlow<String> = _applyTextEvents.asSharedFlow()
+
     private var autosaveJob: Job? = null
+    private var aiJob: Job? = null
+    private var aiTagJob: Job? = null
     private var loaded = false
     private var draftClosed = false
     private val importJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Job>()
@@ -133,9 +172,14 @@ class EditorViewModel(
                     ?.ifBlank { MemosVisibility.PRIVATE }
                     ?: MemosVisibility.PRIVATE
                 val content = draft?.content ?: baselineContent
+                val fallbackVisibility = if (isNew) {
+                    defaultVisibility.trim().uppercase().ifBlank { MemosVisibility.PRIVATE }
+                } else {
+                    baselineVisibility
+                }
                 val visibility = draft?.visibility?.uppercase()
-                    ?.ifBlank { baselineVisibility }
-                    ?: baselineVisibility
+                    ?.ifBlank { fallbackVisibility }
+                    ?: fallbackVisibility
                 val attachments = draft?.attachments.orEmpty().map { attachment ->
                     val inFlight = attachment.status == DraftAttachmentStatus.UPLOADING ||
                         attachment.status == DraftAttachmentStatus.PENDING
@@ -163,10 +207,15 @@ class EditorViewModel(
                     }
                 }
                 val tags = runCatching {
-                    localStore.getAllForAccount(accountKey)
-                        .flatMap { it.toUiModel(serverUrl, currentUserResource).tags }
-                        .distinct()
-                        .sorted()
+                    val counts = mutableMapOf<String, Int>()
+                    localStore.getAllForAccount(accountKey).forEach { entity ->
+                        entity.toUiModel(serverUrl, currentUserResource).tags.forEach { tag ->
+                            counts[tag] = (counts[tag] ?: 0) + 1
+                        }
+                    }
+                    counts.entries
+                        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                        .map { it.key }
                 }.getOrDefault(emptyList())
                 val existingAttachments = existing
                     ?.toUiModel(serverUrl, currentUserResource)
@@ -214,7 +263,8 @@ class EditorViewModel(
         val current = _state.value
         if (!loaded || draftClosed || current.loading || current.isSaving) return
         if (content == current.content) return
-        val updated = current.copy(content = content)
+        // Manual edits invalidate the one-step AI undo snapshot to avoid clobbering new text.
+        val updated = current.copy(content = content, aiUndo = null)
         _state.value = updated.withDerivedDirty()
         scheduleAutosave()
     }
@@ -563,7 +613,336 @@ class EditorViewModel(
         }
     }
 
+    fun requestAiOptimizeFormat() {
+        startAiTextAction("排版") { client, model, content ->
+            client.optimizeFormat(model, content)
+        }
+    }
+
+    fun requestAiPolish(preset: PolishPreset) {
+        val label = "润色"
+        startAiTextAction(label) { client, model, content ->
+            client.polishText(model, content, preset.prompt)
+        }
+    }
+
+    private fun startAiTextAction(
+        label: String,
+        block: suspend (AiClient, String, String) -> String,
+    ) {
+        val current = _state.value
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
+        if (current.aiBusy) {
+            _messages.tryEmit("正在执行 AI 处理，请稍候...")
+            return
+        }
+        val config = aiConfigProvider()
+        if (!config.chatConfigured) {
+            _messages.tryEmit("请先在「设置 → AI 助手」配置对话模型")
+            return
+        }
+        val original = _state.value.content
+        if (original.trim().isEmpty()) {
+            _messages.tryEmit(if (label == "排版") "请先输入笔记内容再优化排版" else "请先输入笔记内容再进行 AI 润色")
+            return
+        }
+        _state.update {
+            it.copy(
+                aiBusy = true,
+                aiActionLabel = label,
+                aiPendingDecision = null,
+            )
+        }
+        val apiKey = config.chat.apiKey
+        aiJob?.cancel()
+        lateinit var myJob: Job
+        myJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var client: AiClient? = null
+            try {
+                val activeClient = aiClientFactory(config.chat.baseUrl, apiKey)
+                client = activeClient
+                val result = block(activeClient, config.chat.model, original).trim()
+                if (draftClosed || aiJob !== myJob || _state.value.isSaving) return@launch
+                if (result.isEmpty()) {
+                    aiJob = null
+                    _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
+                    _messages.tryEmit("AI 返回了空内容，已保留原文")
+                    return@launch
+                }
+                val latest = _state.value.content
+                if (latest != original) {
+                    aiJob = null
+                    _state.update {
+                        it.copy(
+                            aiBusy = false,
+                            aiActionLabel = "",
+                            aiPendingDecision = AiTextDecision(label, original, result),
+                        )
+                    }
+                } else {
+                    aiJob = null
+                    applyAiTextResult(label, original, result)
+                }
+            } catch (e: CancellationException) {
+                if (aiJob === myJob) {
+                    aiJob = null
+                    _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
+                }
+                throw e
+            } catch (e: AiException) {
+                if (draftClosed || aiJob !== myJob || _state.value.isSaving) return@launch
+                aiJob = null
+                _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
+                _messages.tryEmit("AI ${label}失败: ${sanitizeError(e.message, apiKey)}")
+            } catch (_: Exception) {
+                if (draftClosed || aiJob !== myJob || _state.value.isSaving) return@launch
+                aiJob = null
+                _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
+                _messages.tryEmit("AI ${label}失败，请重试")
+            } finally {
+                try {
+                    client?.close()
+                } catch (_: Exception) {
+                    // Ignore client close errors.
+                }
+            }
+        }
+        aiJob = myJob
+        myJob.start()
+    }
+
+    fun cancelAiRequest() {
+        if (!_state.value.aiBusy) return
+        val job = aiJob
+        aiJob = null
+        job?.cancel()
+        _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
+        _messages.tryEmit("已取消 AI 处理，保留原文")
+    }
+
+    fun resolveAiDecision(applyResult: Boolean) {
+        if (_state.value.isSaving || draftClosed) return
+        val pending = _state.value.aiPendingDecision ?: return
+        if (!applyResult) {
+            _state.update { it.copy(aiPendingDecision = null, aiBusy = false) }
+            _messages.tryEmit("已保留当前正文")
+            return
+        }
+        val undoOriginal = _state.value.content
+        applyAiTextResult(pending.actionLabel, undoOriginal, pending.result)
+    }
+
+    private fun applyAiTextResult(label: String, undoOriginal: String, result: String) {
+        if (draftClosed || _state.value.isSaving) return
+        _state.update { current ->
+            current.copy(
+                content = result,
+                aiBusy = false,
+                aiActionLabel = "",
+                aiPendingDecision = null,
+                aiUndo = AiUndoSnapshot(actionLabel = label, original = undoOriginal),
+            ).withDerivedDirty()
+        }
+        _applyTextEvents.tryEmit(result)
+        scheduleAutosave()
+        _messages.tryEmit("已完成 AI $label（可一键撤销）")
+    }
+
+    fun undoAiFormat() {
+        val undo = _state.value.aiUndo ?: return
+        if (!loaded || draftClosed) return
+        _state.update { current ->
+            current.copy(
+                content = undo.original,
+                aiUndo = null,
+            ).withDerivedDirty()
+        }
+        _applyTextEvents.tryEmit(undo.original)
+        scheduleAutosave()
+        _messages.tryEmit("已撤销 AI ${undo.actionLabel}")
+    }
+
+    fun requestAiTagSuggestions() {
+        val current = _state.value
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
+        if (current.aiTagLoading) return
+        val config = aiConfigProvider()
+        if (!config.chatConfigured) {
+            _messages.tryEmit("请先在「设置 → AI 助手」配置对话模型")
+            return
+        }
+        val content = _state.value.content.trim()
+        if (content.isEmpty()) {
+            _messages.tryEmit("请先输入一些笔记内容再生成标签建议")
+            return
+        }
+        val existingTags = _state.value.availableTags
+        _state.update {
+            it.copy(
+                aiTagOpen = true,
+                aiTagLoading = true,
+                aiTagError = null,
+                aiTagSuggestions = emptyList(),
+                aiTagSelected = emptySet(),
+            )
+        }
+        val apiKey = config.chat.apiKey
+        aiTagJob?.cancel()
+        lateinit var myJob: Job
+        myJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var client: AiClient? = null
+            try {
+                val activeClient = aiClientFactory(config.chat.baseUrl, apiKey)
+                client = activeClient
+                val suggestions = activeClient.suggestTags(config.chat.model, content, existingTags)
+                if (draftClosed || aiTagJob !== myJob || _state.value.isSaving) return@launch
+                val selected = if (suggestions.any { it.existing }) {
+                    suggestions.filter { it.existing }.map { it.tag }.toSet()
+                } else {
+                    suggestions.map { it.tag }.toSet()
+                }
+                aiTagJob = null
+                _state.update {
+                    it.copy(
+                        aiTagLoading = false,
+                        aiTagSuggestions = suggestions,
+                        aiTagSelected = selected,
+                    )
+                }
+            } catch (e: CancellationException) {
+                if (aiTagJob === myJob) {
+                    aiTagJob = null
+                    _state.update { it.copy(aiTagLoading = false, aiTagOpen = false) }
+                }
+                throw e
+            } catch (e: AiException) {
+                if (draftClosed || aiTagJob !== myJob || _state.value.isSaving) return@launch
+                aiTagJob = null
+                _state.update {
+                    it.copy(
+                        aiTagLoading = false,
+                        aiTagError = sanitizeError(e.message, apiKey).ifBlank { "生成标签建议失败" },
+                    )
+                }
+            } catch (_: Exception) {
+                if (draftClosed || aiTagJob !== myJob || _state.value.isSaving) return@launch
+                aiTagJob = null
+                _state.update {
+                    it.copy(aiTagLoading = false, aiTagError = "生成标签建议失败，请重试")
+                }
+            } finally {
+                try {
+                    client?.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        aiTagJob = myJob
+        myJob.start()
+    }
+
+    fun toggleAiTag(tag: String) {
+        val current = _state.value.aiTagSelected
+        val next = if (tag in current) current - tag else current + tag
+        _state.update { it.copy(aiTagSelected = next) }
+    }
+
+    fun closeAiTagModal() {
+        val job = aiTagJob
+        aiTagJob = null
+        job?.cancel()
+        _state.update {
+            it.copy(
+                aiTagOpen = false,
+                aiTagLoading = false,
+                aiTagError = null,
+                aiTagSuggestions = emptyList(),
+                aiTagSelected = emptySet(),
+            )
+        }
+    }
+
+    fun applySelectedAiTags() {
+        if (_state.value.isSaving) return
+        val currentState = _state.value
+        val chosen = currentState.aiTagSuggestions
+            .filter { it.tag in currentState.aiTagSelected }
+            .map { it.tag }
+        if (chosen.isEmpty()) {
+            _messages.tryEmit("请至少选择一个标签")
+            return
+        }
+        if (draftClosed) return
+        val latest = _state.value.content
+        val next = appendTagsToContent(latest, chosen)
+        val tagJob = aiTagJob
+        aiTagJob = null
+        tagJob?.cancel()
+        if (next == latest) {
+            _state.update {
+                it.copy(
+                    aiTagOpen = false,
+                    aiTagLoading = false,
+                    aiTagSuggestions = emptyList(),
+                    aiTagSelected = emptySet(),
+                )
+            }
+            _messages.tryEmit("所选标签已存在于该笔记中")
+            return
+        }
+        _state.update {
+            it.copy(
+                content = next,
+                aiTagOpen = false,
+                aiTagLoading = false,
+                aiTagError = null,
+                aiTagSuggestions = emptyList(),
+                aiTagSelected = emptySet(),
+            ).withDerivedDirty()
+        }
+        _applyTextEvents.tryEmit(next)
+        scheduleAutosave()
+        _messages.tryEmit("已插入 ${chosen.size} 个标签")
+    }
+
+    private fun cancelAiForClose() {
+        val textJob = aiJob
+        aiJob = null
+        textJob?.cancel()
+        val tagJob = aiTagJob
+        aiTagJob = null
+        tagJob?.cancel()
+        _state.update {
+            it.copy(
+                aiBusy = false,
+                aiActionLabel = "",
+                aiTagOpen = false,
+                aiTagLoading = false,
+                aiPendingDecision = null,
+            )
+        }
+    }
+
+    private fun cancelAiForSave() {
+        val textJob = aiJob
+        aiJob = null
+        textJob?.cancel()
+        val tagJob = aiTagJob
+        aiTagJob = null
+        tagJob?.cancel()
+        _state.update {
+            it.copy(
+                aiBusy = false,
+                aiActionLabel = "",
+                aiTagOpen = false,
+                aiTagLoading = false,
+                aiPendingDecision = null,
+            )
+        }
+    }
+
     fun onBackRequested() {
+        cancelAiForClose()
         val current = _state.value
         if (current.loading) return
         if (current.isSaving) {
@@ -611,6 +990,7 @@ class EditorViewModel(
                 return@launch
             }
             draftClosed = true
+            cancelAiForClose()
             importJobs.forEach { it.cancel() }
             _state.update { it.copy(showDiscardDialog = false, shouldExit = true) }
         }
@@ -667,6 +1047,7 @@ class EditorViewModel(
             _messages.tryEmit("尚未连接服务器")
             return
         }
+        cancelAiForSave()
         autosaveJob?.cancel()
         _state.update { it.copy(isSaving = true, conflict = null) }
         viewModelScope.launch {
@@ -735,6 +1116,7 @@ class EditorViewModel(
         when (result) {
             is MemoMutationResult.Success -> {
                 draftClosed = true
+                cancelAiForClose()
                 importJobs.forEach { it.cancel() }
                 _state.update { it.copy(isSaving = false, shouldExit = true, outcomeUnknown = false) }
             }
@@ -756,6 +1138,7 @@ class EditorViewModel(
 
     private fun discardAndExit() {
         draftClosed = true
+        cancelAiForClose()
         val current = _state.value
         autosaveJob?.cancel()
         importJobs.forEach { it.cancel() }
@@ -839,6 +1222,11 @@ class EditorViewModel(
             mutationService: MemoMutationService,
             uploadService: AttachmentUploadService,
             clientProvider: () -> MemosApiClient?,
+            defaultVisibility: String = MemosVisibility.PRIVATE,
+            aiConfigProvider: () -> AiConfig = { AiConfig() },
+            aiClientFactory: (String, String) -> AiClient = { baseUrl, apiKey ->
+                AiClient(baseUrl, apiKey)
+            },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 EditorViewModel(
@@ -852,6 +1240,9 @@ class EditorViewModel(
                     mutationService = mutationService,
                     uploadService = uploadService,
                     clientProvider = clientProvider,
+                    defaultVisibility = defaultVisibility,
+                    aiConfigProvider = aiConfigProvider,
+                    aiClientFactory = aiClientFactory,
                 )
             }
         }

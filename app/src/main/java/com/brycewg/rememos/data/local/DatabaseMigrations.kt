@@ -148,7 +148,34 @@ val MIGRATION_3_4: Migration = Migration(3, 4) { connection ->
     )
 }
 
-fun rememosDatabaseMigrations(): Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+/**
+ * v4 -> v5: account-scoped embedding vectors for semantic search. Non-destructive; existing
+ * memos, drafts and FTS rows are preserved and vectors can be rebuilt later.
+ */
+val MIGRATION_4_5: Migration = Migration(4, 5) { connection ->
+    connection.execSql(
+        """
+        CREATE TABLE IF NOT EXISTS `memo_embeddings` (
+            `accountKey` TEXT NOT NULL,
+            `memoName` TEXT NOT NULL,
+            `contentHash` TEXT NOT NULL,
+            `model` TEXT NOT NULL,
+            `dimension` INTEGER NOT NULL,
+            `embedImages` INTEGER NOT NULL,
+            `vector` BLOB NOT NULL,
+            `updatedAtMs` INTEGER NOT NULL,
+            PRIMARY KEY(`accountKey`, `memoName`)
+        )
+        """.trimIndent(),
+    )
+    connection.execSql(
+        "CREATE INDEX IF NOT EXISTS `index_memo_embeddings_accountKey_model_dimension` " +
+            "ON `memo_embeddings` (`accountKey`, `model`, `dimension`)",
+    )
+}
+
+fun rememosDatabaseMigrations(): Array<Migration> =
+    arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
 private fun SQLiteConnection.execSql(sql: String) {
     val statement = prepare(sql)
