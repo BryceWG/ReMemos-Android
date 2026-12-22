@@ -83,6 +83,7 @@ class EditorViewModel(
 
     private var autosaveJob: Job? = null
     private var loaded = false
+    private var draftClosed = false
 
     init {
         viewModelScope.launch {
@@ -203,7 +204,7 @@ class EditorViewModel(
 
     fun onContentChanged(content: String) {
         val current = _state.value
-        if (!loaded || current.loading || current.isSaving) return
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
         if (content == current.content) return
         val updated = current.copy(content = content)
         _state.value = updated.withDerivedDirty()
@@ -212,7 +213,7 @@ class EditorViewModel(
 
     fun onVisibilitySelected(visibility: String) {
         val current = _state.value
-        if (!loaded || current.loading || current.isSaving) return
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
         val normalized = visibility.uppercase()
         if (normalized == current.visibility) return
         val updated = current.copy(visibility = normalized)
@@ -229,7 +230,7 @@ class EditorViewModel(
     }
 
     fun flushDraft() {
-        if (!loaded) return
+        if (!loaded || draftClosed) return
         autosaveJob?.cancel()
         viewModelScope.launch {
             runCatching { persistDraft() }
@@ -249,6 +250,7 @@ class EditorViewModel(
     }
 
     private suspend fun persistDraft(): EditorDraft? {
+        if (draftClosed) return null
         val snapshot = _state.value
         if (snapshot.loading) return null
         val result = withContext(Dispatchers.IO) {
@@ -296,7 +298,7 @@ class EditorViewModel(
 
     fun addAttachment(uri: Uri) {
         val current = _state.value
-        if (!loaded || current.loading || current.isSaving) return
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
         viewModelScope.launch {
             val imported = fileStore.importUri(uri)
             val file = imported.getOrNull()
@@ -547,7 +549,7 @@ class EditorViewModel(
 
     fun save(forceOverwrite: Boolean = false) {
         val current = _state.value
-        if (!loaded || current.loading || current.isSaving) return
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
         if (current.attachments.any {
                 it.status == DraftAttachmentStatus.UPLOADING ||
                     it.status == DraftAttachmentStatus.PENDING
@@ -634,6 +636,7 @@ class EditorViewModel(
     private fun handleSaveResult(result: MemoMutationResult) {
         when (result) {
             is MemoMutationResult.Success -> {
+                draftClosed = true
                 _state.update { it.copy(isSaving = false, shouldExit = true) }
             }
             is MemoMutationResult.Conflict -> {
@@ -651,6 +654,7 @@ class EditorViewModel(
     }
 
     private fun discardAndExit() {
+        draftClosed = true
         val current = _state.value
         autosaveJob?.cancel()
         current.attachments.forEach { attachment ->

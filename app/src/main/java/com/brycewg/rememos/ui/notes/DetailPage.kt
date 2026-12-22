@@ -157,6 +157,7 @@ fun DetailPage(
             )
         },
     ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -191,7 +192,6 @@ fun DetailPage(
                 )
             }
         }
-    }
 
     if (lightboxOpen && lightboxImages.isNotEmpty()) {
         ImageLightbox(
@@ -206,6 +206,7 @@ fun DetailPage(
         title = stringResource(R.string.detail_delete_title),
         summary = stringResource(R.string.detail_delete_summary),
         onDismissRequest = { showDeleteDialog = false },
+        renderInRootScaffold = false,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -234,6 +235,7 @@ fun DetailPage(
         title = stringResource(R.string.editor_visibility_title),
         summary = stringResource(R.string.editor_visibility_summary),
         onDismissRequest = { showVisibilityDialog = false },
+        renderInRootScaffold = false,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             listOf(
@@ -256,6 +258,8 @@ fun DetailPage(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+    }
         }
     }
 }

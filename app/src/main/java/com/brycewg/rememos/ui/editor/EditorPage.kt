@@ -253,6 +253,7 @@ fun EditorPage(
             )
         },
     ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize()) {
         if (state.loading) {
             Box(
                 modifier = Modifier
@@ -445,13 +446,13 @@ fun EditorPage(
                 }
             }
         }
-    }
 
     OverlayDialog(
         show = showVisibilityDialog,
         title = stringResource(R.string.editor_visibility_title),
         summary = stringResource(R.string.editor_visibility_summary),
         onDismissRequest = { showVisibilityDialog = false },
+        renderInRootScaffold = false,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             listOf(
@@ -483,6 +484,7 @@ fun EditorPage(
         title = stringResource(R.string.editor_conflict_title),
         summary = stringResource(R.string.editor_conflict_summary),
         onDismissRequest = { viewModel.dismissConflict() },
+        renderInRootScaffold = false,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -515,6 +517,7 @@ fun EditorPage(
         title = stringResource(R.string.editor_discard_title),
         summary = stringResource(R.string.editor_discard_summary),
         onDismissRequest = viewModel::dismissDiscardDialog,
+        renderInRootScaffold = false,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -531,6 +534,8 @@ fun EditorPage(
                 colors = ButtonDefaults.textButtonColorsPrimary(),
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
         }
     }
 }

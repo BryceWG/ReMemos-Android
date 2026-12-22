@@ -784,4 +784,45 @@ class MemoMutationServiceTest {
         assertNull(repo.getDraft(accountA, NEW_DRAFT_KEY))
         assertEquals("draft B", repo.getDraft(accountB, NEW_DRAFT_KEY)?.content)
     }
+
+    @Test
+    fun submittedMetadataAndDeleteCompleteThroughCoordinatorWithoutRelocking() = runBlocking {
+        val store = MutationTestStore(listOf(memo()))
+        var serverMemo = memo()
+        val client = client(mutableListOf()) { request ->
+            when (request.method) {
+                HttpMethod.Patch -> {
+                    serverMemo = when (request.url.parameters["updateMask"]) {
+                        "pinned" -> serverMemo.copy(pinned = true)
+                        "visibility" -> serverMemo.copy(visibility = "PUBLIC")
+                        "state" -> serverMemo.copy(state = "ARCHIVED")
+                        else -> error("unexpected mask")
+                    }
+                    json(
+                        memoJson(
+                            content = serverMemo.content,
+                            visibility = serverMemo.visibility,
+                            pinned = serverMemo.pinned,
+                            state = serverMemo.state,
+                            updateTime = "2026-12-22T10:01:00Z",
+                        ),
+                    )
+                }
+                HttpMethod.Delete -> respond("{}", HttpStatusCode.OK)
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(MemoWriteCoordinator(store))
+        suspend fun awaitSubmit(submit: ((MemoMutationResult) -> Unit) -> kotlinx.coroutines.Job?): MemoMutationResult {
+            val done = CompletableDeferred<MemoMutationResult>()
+            submit { done.complete(it) }
+            return withTimeout(5_000) { done.await() }
+        }
+        assertTrue(awaitSubmit { service.submitSetPinned(accountKey, name, true, "users/1", client, it) } is MemoMutationResult.Success)
+        assertTrue(awaitSubmit { service.submitSetVisibility(accountKey, name, "PUBLIC", "users/1", client, it) } is MemoMutationResult.Success)
+        assertTrue(awaitSubmit { service.submitSetArchived(accountKey, name, true, "users/1", client, it) } is MemoMutationResult.Success)
+        assertTrue(store.getMemo(accountKey, name)!!.state == "ARCHIVED")
+        assertTrue(awaitSubmit { service.submitDelete(accountKey, name, "users/1", client, it) } is MemoMutationResult.Success)
+        assertNull(store.getMemo(accountKey, name))
+    }
 }

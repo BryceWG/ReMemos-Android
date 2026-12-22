@@ -164,7 +164,7 @@ class MemoMutationService(
         client: MemosApiClient,
         onResult: ((MemoMutationResult) -> Unit)? = null,
     ): Job? = submitSimple(accountKey, name, MemoMutationKind.SetPinned, onResult) {
-        setPinned(accountKey, name, pinned, currentUserResource, client)
+        executeSetPinned(accountKey, name, pinned, currentUserResource, client)
     }
 
     fun submitSetVisibility(
@@ -175,7 +175,7 @@ class MemoMutationService(
         client: MemosApiClient,
         onResult: ((MemoMutationResult) -> Unit)? = null,
     ): Job? = submitSimple(accountKey, name, MemoMutationKind.SetVisibility, onResult) {
-        setVisibility(accountKey, name, visibility, currentUserResource, client)
+        executeSetVisibility(accountKey, name, visibility, currentUserResource, client)
     }
 
     fun submitSetArchived(
@@ -186,7 +186,7 @@ class MemoMutationService(
         client: MemosApiClient,
         onResult: ((MemoMutationResult) -> Unit)? = null,
     ): Job? = submitSimple(accountKey, name, MemoMutationKind.SetArchived, onResult) {
-        setArchived(accountKey, name, archived, currentUserResource, client)
+        executeSetArchived(accountKey, name, archived, currentUserResource, client)
     }
 
     fun submitDelete(
@@ -196,7 +196,7 @@ class MemoMutationService(
         client: MemosApiClient,
         onResult: ((MemoMutationResult) -> Unit)? = null,
     ): Job? = submitSimple(accountKey, name, MemoMutationKind.Delete, onResult) {
-        deleteMemo(accountKey, name, currentUserResource, client)
+        executeDelete(accountKey, name, currentUserResource, client)
     }
 
     private fun submitSimple(
@@ -426,21 +426,39 @@ class MemoMutationService(
         currentUserResource: String,
         client: MemosApiClient,
     ): MemoMutationResult = runSuspended(accountKey, name) {
-        executeMetadata(
-            accountKey = accountKey,
-            name = name,
-            currentUserResource = currentUserResource,
-            actionLabel = if (pinned) "置顶" else "取消置顶",
-            request = UpdateMemoRequest(pinned = pinned),
-            optimistic = { it.copy(pinned = pinned) },
-            alreadyApplied = { before -> before.pinned == pinned },
-            matchesApplied = { dto -> dto.pinned == pinned },
-            matchesReverted = { before, dto -> dto.pinned == before.pinned },
-            client = client,
-        )
+        executeSetPinned(accountKey, name, pinned, currentUserResource, client)
     }
 
+    private suspend fun MemoWriteHandle.executeSetPinned(
+        accountKey: String,
+        name: String,
+        pinned: Boolean,
+        currentUserResource: String,
+        client: MemosApiClient,
+    ): MemoMutationResult = executeMetadata(
+        accountKey = accountKey,
+        name = name,
+        currentUserResource = currentUserResource,
+        actionLabel = if (pinned) "置顶" else "取消置顶",
+        request = UpdateMemoRequest(pinned = pinned),
+        optimistic = { it.copy(pinned = pinned) },
+        alreadyApplied = { before -> before.pinned == pinned },
+        matchesApplied = { dto -> dto.pinned == pinned },
+        matchesReverted = { before, dto -> dto.pinned == before.pinned },
+        client = client,
+    )
+
     suspend fun setVisibility(
+        accountKey: String,
+        name: String,
+        visibility: String,
+        currentUserResource: String,
+        client: MemosApiClient,
+    ): MemoMutationResult = runSuspended(accountKey, name) {
+        executeSetVisibility(accountKey, name, visibility, currentUserResource, client)
+    }
+
+    private suspend fun MemoWriteHandle.executeSetVisibility(
         accountKey: String,
         name: String,
         visibility: String,
@@ -451,24 +469,22 @@ class MemoMutationService(
         if (target !in setOf(MemosVisibility.PRIVATE, MemosVisibility.PROTECTED, MemosVisibility.PUBLIC)) {
             return MemoMutationResult.Failure("无效的可见性")
         }
-        return runSuspended(accountKey, name) {
-            executeMetadata(
-                accountKey = accountKey,
-                name = name,
-                currentUserResource = currentUserResource,
-                actionLabel = "修改可见性",
-                request = UpdateMemoRequest(visibility = target),
-                optimistic = { it.copy(visibility = target) },
-                alreadyApplied = { before ->
-                    before.visibility.equals(target, ignoreCase = true)
-                },
-                matchesApplied = { dto -> dto.visibility.equals(target, ignoreCase = true) },
-                matchesReverted = { before, dto ->
-                    dto.visibility.equals(before.visibility, ignoreCase = true)
-                },
-                client = client,
-            )
-        }
+        return executeMetadata(
+            accountKey = accountKey,
+            name = name,
+            currentUserResource = currentUserResource,
+            actionLabel = "修改可见性",
+            request = UpdateMemoRequest(visibility = target),
+            optimistic = { it.copy(visibility = target) },
+            alreadyApplied = { before ->
+                before.visibility.equals(target, ignoreCase = true)
+            },
+            matchesApplied = { dto -> dto.visibility.equals(target, ignoreCase = true) },
+            matchesReverted = { before, dto ->
+                dto.visibility.equals(before.visibility, ignoreCase = true)
+            },
+            client = client,
+        )
     }
 
     suspend fun setArchived(
@@ -477,24 +493,32 @@ class MemoMutationService(
         archived: Boolean,
         currentUserResource: String,
         client: MemosApiClient,
+    ): MemoMutationResult = runSuspended(accountKey, name) {
+        executeSetArchived(accountKey, name, archived, currentUserResource, client)
+    }
+
+    private suspend fun MemoWriteHandle.executeSetArchived(
+        accountKey: String,
+        name: String,
+        archived: Boolean,
+        currentUserResource: String,
+        client: MemosApiClient,
     ): MemoMutationResult {
         val target = if (archived) MemosState.ARCHIVED else MemosState.NORMAL
-        return runSuspended(accountKey, name) {
-            executeMetadata(
-                accountKey = accountKey,
-                name = name,
-                currentUserResource = currentUserResource,
-                actionLabel = if (archived) "归档" else "取消归档",
-                request = UpdateMemoRequest(state = target),
-                optimistic = { it.copy(state = target) },
-                alreadyApplied = { before -> before.state.equals(target, ignoreCase = true) },
-                matchesApplied = { dto -> dto.state.equals(target, ignoreCase = true) },
-                matchesReverted = { before, dto ->
-                    dto.state.equals(before.state, ignoreCase = true)
-                },
-                client = client,
-            )
-        }
+        return executeMetadata(
+            accountKey = accountKey,
+            name = name,
+            currentUserResource = currentUserResource,
+            actionLabel = if (archived) "归档" else "取消归档",
+            request = UpdateMemoRequest(state = target),
+            optimistic = { it.copy(state = target) },
+            alreadyApplied = { before -> before.state.equals(target, ignoreCase = true) },
+            matchesApplied = { dto -> dto.state.equals(target, ignoreCase = true) },
+            matchesReverted = { before, dto ->
+                dto.state.equals(before.state, ignoreCase = true)
+            },
+            client = client,
+        )
     }
 
     private suspend fun MemoWriteHandle.executeMetadata(
@@ -544,11 +568,20 @@ class MemoMutationService(
         currentUserResource: String,
         client: MemosApiClient,
     ): MemoMutationResult = runSuspended(accountKey, name) {
-        val before = getMemo() ?: return@runSuspended MemoMutationResult.Failure("笔记不存在")
+        executeDelete(accountKey, name, currentUserResource, client)
+    }
+
+    private suspend fun MemoWriteHandle.executeDelete(
+        accountKey: String,
+        name: String,
+        currentUserResource: String,
+        client: MemosApiClient,
+    ): MemoMutationResult {
+        val before = getMemo() ?: return MemoMutationResult.Failure("笔记不存在")
         if (!isOwnedByUser(before.creator, currentUserResource)) {
-            return@runSuspended MemoMutationResult.Failure("没有权限删除这条笔记")
+            return MemoMutationResult.Failure("没有权限删除这条笔记")
         }
-        when (val outcome = performOptimisticDelete(client, before)) {
+        return when (val outcome = performOptimisticDelete(client, before)) {
             MemoDeleteOutcome.Success -> MemoMutationResult.Success(null)
             is MemoDeleteOutcome.Reverted ->
                 MemoMutationResult.Failure("删除失败，已恢复原内容")
