@@ -12,6 +12,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -85,6 +86,9 @@ class MemosApiClientTest {
         assertNull(normalizeServerUrl(""))
         assertNull(normalizeServerUrl("   "))
         assertNull(normalizeServerUrl("ftp://memos.example.com"))
+        assertNull(normalizeServerUrl("https://user:pass@memos.example.com"))
+        assertNull(normalizeServerUrl("https://user@memos.example.com"))
+        assertNull(normalizeServerUrl("https://memos.example.com@evil.example.net"))
     }
 
     @Test
@@ -196,7 +200,7 @@ class MemosApiClientTest {
     }
 
     @Test
-    fun listAllMemosStopsWhenServerRepeatsPageToken() = runBlocking {
+    fun listAllMemosFailsWhenServerRepeatsPageToken() = runBlocking {
         val requests = mutableListOf<HttpRequestData>()
         val client = clientWith(requests = requests) { request ->
             val pageToken = request.url.parameters["pageToken"]
@@ -207,9 +211,21 @@ class MemosApiClientTest {
             }
         }
         val result = withTimeout(2_000) { client.listAllMemos() }
-        assertTrue(result is MemosResult.Success)
-        assertEquals(listOf("memos/1", "memos/2"), (result as MemosResult.Success).value.map { it.name })
+        assertTrue(result is MemosResult.InvalidResponse)
+        assertTrue((result as MemosResult.InvalidResponse).message.contains("重复"))
         assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun listMemosGroupsAttachmentsFilterInParentheses() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) {
+            json("""{"memos":[],"nextPageToken":""}""")
+        }
+        val result = client.listAllMemos(hasAttachments = true)
+        assertTrue(result is MemosResult.Success)
+        val filter = requests.single().url.parameters["filter"].orEmpty()
+        assertEquals("parent == null && (has_link == true || size(attachments) > 0)", filter)
     }
 
     @Test
@@ -383,7 +399,7 @@ class MemosApiClientTest {
     }
 
     @Test
-    fun sendsBearerOnlyToSameOriginAndStripsItOnCrossOriginRedirect() = runBlocking {
+    fun followsSameOriginRedirectsButRejectsCrossOriginRedirect() = runBlocking {
         val requests = mutableListOf<HttpRequestData>()
         val client = clientWith(requests = requests) { request ->
             when (request.url.encodedPath) {
@@ -397,19 +413,149 @@ class MemosApiClientTest {
                     status = HttpStatusCode.TemporaryRedirect,
                     headers = headersOf(HttpHeaders.Location, "https://other.example.net/landing"),
                 )
-                "/landing" -> json("""{"name":"users/3","username":"carol"}""")
                 else -> error("unexpected request: ${request.url}")
             }
         }
         val result = client.getCurrentUser()
-        assertTrue(result is MemosResult.Success)
-        assertEquals("carol", (result as MemosResult.Success).value.username)
-        assertEquals(3, requests.size)
+        assertTrue(result is MemosResult.CrossOriginRedirect)
+        result as MemosResult.CrossOriginRedirect
+        assertEquals("https://other.example.net", result.targetOrigin)
+        assertEquals("https://other.example.net/landing", result.targetUrl)
+        assertEquals(2, requests.size)
         assertEquals("Bearer $testToken", requests[0].headers[HttpHeaders.Authorization])
         assertEquals("https://memos.example.com/api/auth/me-v2", requests[1].url.toString())
         assertEquals("Bearer $testToken", requests[1].headers[HttpHeaders.Authorization])
-        assertEquals("https://other.example.net/landing", requests[2].url.toString())
-        assertNull(requests[2].headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun rejectsHttpToHttpsRedirectWithActionableTargetOrigin() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(
+            serverUrl = "http://memos.example.com",
+            requests = requests,
+        ) {
+            respond(
+                content = "",
+                status = HttpStatusCode.MovedPermanently,
+                headers = headersOf(HttpHeaders.Location, "https://memos.example.com/api/auth/me"),
+            )
+        }
+        val result = client.getCurrentUser()
+        assertTrue(result is MemosResult.CrossOriginRedirect)
+        result as MemosResult.CrossOriginRedirect
+        assertEquals("https://memos.example.com", result.targetOrigin)
+        assertEquals("https://memos.example.com/api/auth/me", result.targetUrl)
+        assertEquals(1, requests.size)
+
+        val portClient = clientWith(serverUrl = "http://memos.example.com:8080") {
+            respond(
+                content = "",
+                status = HttpStatusCode.Found,
+                headers = headersOf(HttpHeaders.Location, "https://memos.example.com:8443/api/auth/me"),
+            )
+        }
+        val portResult = portClient.getCurrentUser()
+        assertTrue(portResult is MemosResult.CrossOriginRedirect)
+        assertEquals(
+            "https://memos.example.com:8443",
+            (portResult as MemosResult.CrossOriginRedirect).targetOrigin,
+        )
+    }
+
+    @Test
+    fun writeRequestsNeverFollowRedirects() = runBlocking {
+        val redirectStatuses = listOf(
+            HttpStatusCode.MovedPermanently,
+            HttpStatusCode.Found,
+            HttpStatusCode.SeeOther,
+            HttpStatusCode.TemporaryRedirect,
+            HttpStatusCode.PermanentRedirect,
+        )
+        for (status in redirectStatuses) {
+            val requests = mutableListOf<HttpRequestData>()
+            val client = clientWith(requests = requests) { request ->
+                if (request.method == HttpMethod.Post && request.url.encodedPath == "/api/memos") {
+                    respond(
+                        content = "",
+                        status = status,
+                        headers = headersOf(HttpHeaders.Location, "/api/memos"),
+                    )
+                } else {
+                    error("redirect must not be followed: ${request.method} ${request.url}")
+                }
+            }
+            val result = client.createMemo(CreateMemoRequest(content = "New note"))
+            assertTrue("expected failure for $status", result is MemosResult.ServerError)
+            assertEquals(1, requests.size)
+        }
+
+        val patchRequests = mutableListOf<HttpRequestData>()
+        val patchClient = clientWith(requests = patchRequests) {
+            respond(
+                content = "",
+                status = HttpStatusCode.TemporaryRedirect,
+                headers = headersOf(HttpHeaders.Location, "/api/memos/abc"),
+            )
+        }
+        val patchResult = patchClient.updateMemo("memos/abc", UpdateMemoRequest(content = "x"))
+        assertTrue(patchResult is MemosResult.ServerError)
+        assertEquals(1, patchRequests.size)
+
+        val uploadRequests = mutableListOf<HttpRequestData>()
+        val uploadClient = clientWith(requests = uploadRequests) {
+            respond(
+                content = "",
+                status = HttpStatusCode.SeeOther,
+                headers = headersOf(HttpHeaders.Location, "/api/attachments"),
+            )
+        }
+        val uploadResult = uploadClient.uploadAttachment("a.txt", "text/plain", "a".toByteArray())
+        assertTrue(uploadResult is MemosResult.ServerError)
+        assertEquals(1, uploadRequests.size)
+    }
+
+    @Test
+    fun writeResponsesRequireNonBlankResourceName() = runBlocking {
+        val create = clientWith { json("{}") }.createMemo(CreateMemoRequest(content = "x"))
+        assertTrue(create is MemosResult.InvalidResponse)
+
+        val update = clientWith { json("{}") }
+            .updateMemo("memos/1", UpdateMemoRequest(content = "x"))
+        assertTrue(update is MemosResult.InvalidResponse)
+
+        val upload = clientWith { json("{}") }
+            .uploadAttachment("a.txt", "text/plain", "x".toByteArray())
+        assertTrue(upload is MemosResult.InvalidResponse)
+    }
+
+    @Test
+    fun getRetriesTransportFailureOnceWhileWritesDoNotRetry() = runBlocking {
+        var getAttempts = 0
+        val getClient = clientWith {
+            getAttempts++
+            if (getAttempts == 1) throw IOException("connection reset")
+            json("""{"name":"users/1","username":"alice"}""")
+        }
+        val getResult = getClient.getCurrentUser()
+        assertTrue(getResult is MemosResult.Success)
+        assertEquals(2, getAttempts)
+
+        var postAttempts = 0
+        val postClient = clientWith {
+            postAttempts++
+            throw IOException("connection reset")
+        }
+        val postResult = postClient.createMemo(CreateMemoRequest(content = "x"))
+        assertTrue(postResult is MemosResult.NetworkUnavailable)
+        assertEquals(1, postAttempts)
+
+        var failingGetAttempts = 0
+        val failingGet = clientWith {
+            failingGetAttempts++
+            throw IOException("connection reset")
+        }.getCurrentUser()
+        assertTrue(failingGet is MemosResult.NetworkUnavailable)
+        assertEquals(2, failingGetAttempts)
     }
 
     @Test
@@ -436,5 +582,67 @@ class MemosApiClientTest {
         val httpDowngrade = client.downloadBytes("http://memos.example.com/file/a.png")
         assertTrue(httpDowngrade is MemosResult.Success)
         assertNull(requests[2].headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun downloadBytesFollowsCrossOriginRedirectWithoutBearer() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { request ->
+            when (request.url.host) {
+                "memos.example.com" -> respond(
+                    content = "",
+                    status = HttpStatusCode.Found,
+                    headers = headersOf(HttpHeaders.Location, "https://cdn.example.net/a.png"),
+                )
+                "cdn.example.net" -> respond(
+                    content = byteArrayOf(9, 8, 7),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"),
+                )
+                else -> error("unexpected request: ${request.url}")
+            }
+        }
+        val result = client.downloadBytes("https://memos.example.com/file/attachments/1/a.png")
+        assertTrue(result is MemosResult.Success)
+        assertArrayEquals(byteArrayOf(9, 8, 7), (result as MemosResult.Success).value)
+        assertEquals(2, requests.size)
+        assertNotNull(requests[0].headers[HttpHeaders.Authorization])
+        assertNull(requests[1].headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun downloadBytesRejectsResponsesOver16MiB() = runBlocking {
+        val overLimit = ByteArray((MemosApiClient.MAX_DOWNLOAD_BYTES + 1).toInt()) { 1 }
+        val requests = mutableListOf<HttpRequestData>()
+        val client = clientWith(requests = requests) { _ ->
+            respond(
+                content = overLimit,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"),
+            )
+        }
+
+        val result = client.downloadBytes("https://memos.example.com/file/a.bin")
+
+        assertTrue(result is MemosResult.PayloadTooLarge)
+        assertEquals(
+            MemosApiClient.MAX_DOWNLOAD_BYTES,
+            (result as MemosResult.PayloadTooLarge).maxBytes,
+        )
+        assertEquals(1, requests.size)
+
+        val streamClient = clientWith { _ ->
+            respond(
+                content = ByteReadChannel(overLimit),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"),
+            )
+        }
+        val streamResult = streamClient.downloadBytes("https://memos.example.com/file/stream.bin")
+        assertTrue(streamResult is MemosResult.PayloadTooLarge)
+        assertEquals(
+            MemosApiClient.MAX_DOWNLOAD_BYTES,
+            (streamResult as MemosResult.PayloadTooLarge).maxBytes,
+        )
     }
 }
