@@ -4,6 +4,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.brycewg.rememos.ReMemosApp
+import com.brycewg.rememos.data.images.ImageAuthStore
+import com.brycewg.rememos.data.images.ImageCacheManager
 import com.brycewg.rememos.data.local.ReMemosDatabase
 import com.brycewg.rememos.data.local.rememosDatabaseMigrations
 import com.brycewg.rememos.data.local.RoomMemoLocalStore
@@ -13,6 +16,7 @@ import com.brycewg.rememos.data.local.prefs.PatVault
 import com.brycewg.rememos.data.local.prefs.SecureVault
 import com.brycewg.rememos.data.local.prefs.rememosDataStore
 import com.brycewg.rememos.data.repository.AccountRepository
+import com.brycewg.rememos.data.repository.AppSessionDataCleaner
 import com.brycewg.rememos.data.repository.MemoMutationTracker
 import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
@@ -24,6 +28,8 @@ val appModule = module {
     single<DataStore<Preferences>> { androidContext().rememosDataStore }
     single { AppPreferences(get()) }
     single<PatVault> { SecureVault(get()) }
+    single<ImageAuthStore> { (androidContext() as ReMemosApp).imageAuthStore }
+    single { ImageCacheManager(androidContext()) }
 
     single<ReMemosDatabase> {
         Room.databaseBuilder(
@@ -41,12 +47,13 @@ val appModule = module {
     single { MemoMutationTracker() }
     single { MemoSyncManager(localStore = get(), mutationTracker = get()) }
     single { MemoTaskToggleService(localStore = get(), mutationTracker = get()) }
-    single<SessionDataCleaner> { get<MemoSyncManager>() }
+    single<SessionDataCleaner> { AppSessionDataCleaner(get(), get()) }
     single {
         AccountRepository(
             preferences = get(),
             secureVault = get(),
             sessionData = get(),
+            imageAuth = get(),
         )
     }
 }

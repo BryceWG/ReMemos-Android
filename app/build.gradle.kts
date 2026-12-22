@@ -89,6 +89,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.multiplatform.markdown.renderer)
 
     implementation(libs.tink.android)
 

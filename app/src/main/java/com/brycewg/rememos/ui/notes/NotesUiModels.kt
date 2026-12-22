@@ -2,18 +2,32 @@ package com.brycewg.rememos.ui.notes
 
 import androidx.compose.runtime.Immutable
 import com.brycewg.rememos.data.local.MemoEntity
+import com.brycewg.rememos.data.remote.memos.AttachmentDto
+import com.brycewg.rememos.data.remote.memos.attachmentUrl
 import com.brycewg.rememos.data.remote.memos.memosJson
+import com.brycewg.rememos.domain.model.extractTags
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.Json
+import java.util.Locale
+
+@Immutable
+data class MemoAttachmentUiModel(
+    val name: String,
+    val filename: String,
+    val type: String,
+    val sizeBytes: Long,
+    val url: String,
+    val isImage: Boolean,
+)
 
 @Immutable
 data class MemoUiModel(
+    val accountKey: String,
     val name: String,
+    val creator: String,
     val content: String,
     val tags: List<String>,
-    val attachmentCount: Int,
+    val attachments: List<MemoAttachmentUiModel>,
     val visibility: String,
     val pinned: Boolean,
     val state: String,
@@ -21,24 +35,38 @@ data class MemoUiModel(
     val updateTimeEpochMs: Long,
     val displayTimeEpochMs: Long,
     val syncStatus: String,
-)
+) {
+    val attachmentCount: Int get() = attachments.size
+}
 
-fun MemoEntity.toUiModel(): MemoUiModel {
-    val tags = try {
+fun MemoEntity.toUiModel(baseUrl: String = accountKey.substringBeforeLast('|')): MemoUiModel {
+    val explicitTags = try {
         memosJson.decodeFromString(ListSerializer(String.serializer()), tagsJson)
     } catch (_: Exception) {
         emptyList()
     }
-    val attachmentCount = try {
-        (Json.parseToJsonElement(attachmentsJson) as? JsonArray)?.size ?: 0
+    val tags = extractTags(explicitTags, content)
+    val attachments = try {
+        memosJson.decodeFromString(ListSerializer(AttachmentDto.serializer()), attachmentsJson)
     } catch (_: Exception) {
-        0
+        emptyList()
+    }.map { attachment ->
+        MemoAttachmentUiModel(
+            name = attachment.name,
+            filename = attachment.filename.ifBlank { attachment.name.substringAfterLast('/') },
+            type = attachment.type,
+            sizeBytes = attachment.size.trim().toLongOrNull() ?: 0L,
+            url = attachmentUrl(baseUrl, attachment),
+            isImage = attachment.type.startsWith("image/", ignoreCase = true),
+        )
     }
     return MemoUiModel(
+        accountKey = accountKey,
         name = name,
+        creator = creator,
         content = content,
         tags = tags,
-        attachmentCount = attachmentCount,
+        attachments = attachments,
         visibility = visibility,
         pinned = pinned,
         state = state,
@@ -47,4 +75,15 @@ fun MemoEntity.toUiModel(): MemoUiModel {
         displayTimeEpochMs = displayTimeEpochMs,
         syncStatus = syncStatus,
     )
+}
+
+/** Formats an attachment's raw byte size for the non-image file row. */
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+    return String.format(Locale.US, "%.1f GB", mb / 1024.0)
 }

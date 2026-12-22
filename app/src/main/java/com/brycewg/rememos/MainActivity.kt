@@ -23,6 +23,7 @@ import com.brycewg.rememos.data.local.prefs.AppPreferences
 import com.brycewg.rememos.data.local.prefs.UserPreferences
 import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.data.repository.MemoSyncManager
+import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.ui.navigation.AppRoot
 import com.brycewg.rememos.ui.theme.ReMemosTheme
 import com.brycewg.rememos.ui.theme.ThemePreferences
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
             val accountRepository = remember { GlobalContext.get().get<AccountRepository>() }
             val memoLocalStore = remember { GlobalContext.get().get<MemoLocalStore>() }
             val syncManager = remember { GlobalContext.get().get<MemoSyncManager>() }
+            val taskToggleService = remember { GlobalContext.get().get<MemoTaskToggleService>() }
             val scope = rememberCoroutineScope()
             val storedPreferences by appPreferences.preferences.collectAsStateWithLifecycle(
                 initialValue = null as UserPreferences?,
@@ -71,6 +73,7 @@ class MainActivity : ComponentActivity() {
                         accountRepository = accountRepository,
                         memoLocalStore = memoLocalStore,
                         syncManager = syncManager,
+                        taskToggleService = taskToggleService,
                     )
                 }
             }

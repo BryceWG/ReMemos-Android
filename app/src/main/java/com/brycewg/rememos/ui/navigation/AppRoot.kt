@@ -13,6 +13,7 @@ import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.data.repository.AuthState
 import com.brycewg.rememos.data.repository.MemoSyncManager
+import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.ui.editor.EditorPage
@@ -33,6 +34,7 @@ fun AppRoot(
     accountRepository: AccountRepository,
     memoLocalStore: MemoLocalStore,
     syncManager: MemoSyncManager,
+    taskToggleService: MemoTaskToggleService,
 ) {
     val authState by accountRepository.authState.collectAsStateWithLifecycle()
 
@@ -80,6 +82,7 @@ fun AppRoot(
                 account = loggedInAccount,
                 localStore = memoLocalStore,
                 syncManager = syncManager,
+                taskToggleService = taskToggleService,
                 clientProvider = { accountRepository.currentClient() },
             ),
         )
@@ -127,7 +130,10 @@ fun AppRoot(
                 DetailPage(
                     accountKey = account.accountKey(),
                     name = route.name,
+                    baseUrl = account.serverUrl,
                     localStore = memoLocalStore,
+                    taskToggleService = taskToggleService,
+                    clientProvider = { accountRepository.currentClient() },
                     onBack = popBack,
                 )
             }
