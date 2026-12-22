@@ -232,6 +232,8 @@ class EmbeddingManagerTest {
             setOf("memos/a", "memos/b"),
             store.getAllForAccount(accountA).map { it.memoName }.toSet(),
         )
+        assertTrue(store.get(accountA, "memos/a")?.contentHash?.length == 32)
+        assertFalse(store.get(accountA, "memos/a")?.contentHash.orEmpty().contains("alpha"))
         assertTrue(store.getAllForAccount(accountB).isEmpty())
         val firstRequest = requests.single()
         assertTrue(firstRequest.bodyText().contains("\"model\":\"embed-model\""))
@@ -354,6 +356,9 @@ class EmbeddingManagerTest {
             aiClientFactory = factory(requests) { error("no AI request should be made") },
         )
         val fingerprint = manager.buildMemoFingerprint(base, "embed-model", true)
+        assertEquals(32, fingerprint.length)
+        assertTrue(fingerprint.all { it in "0123456789abcdef" })
+        assertFalse(fingerprint.contains("alpha note"))
         assertEquals(fingerprint, manager.buildMemoFingerprint(base.copy(content = "alpha note"), "embed-model", true))
         assertTrue(fingerprint != manager.buildMemoFingerprint(base.copy(content = "alpha note!"), "embed-model", true))
         assertTrue(fingerprint != manager.buildMemoFingerprint(base.copy(tagsJson = "[\"生活\"]"), "embed-model", true))

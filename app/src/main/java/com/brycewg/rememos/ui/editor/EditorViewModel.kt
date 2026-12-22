@@ -36,6 +36,7 @@ import com.brycewg.rememos.domain.model.appendTagsToContent
 import com.brycewg.rememos.domain.model.isEditorDirty
 import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
 import com.brycewg.rememos.ui.notes.toUiModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -630,7 +631,7 @@ class EditorViewModel(
         block: suspend (AiClient, String, String) -> String,
     ) {
         val current = _state.value
-        if (!loaded || draftClosed || current.loading) return
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
         if (current.aiBusy) {
             _messages.tryEmit("正在执行 AI 处理，请稍候...")
             return
@@ -654,20 +655,23 @@ class EditorViewModel(
         }
         val apiKey = config.chat.apiKey
         aiJob?.cancel()
-        aiJob = viewModelScope.launch {
+        lateinit var myJob: Job
+        myJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var client: AiClient? = null
             try {
                 val activeClient = aiClientFactory(config.chat.baseUrl, apiKey)
                 client = activeClient
                 val result = block(activeClient, config.chat.model, original).trim()
-                if (draftClosed) return@launch
+                if (draftClosed || aiJob !== myJob || _state.value.isSaving) return@launch
                 if (result.isEmpty()) {
+                    aiJob = null
                     _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
                     _messages.tryEmit("AI 返回了空内容，已保留原文")
                     return@launch
                 }
                 val latest = _state.value.content
                 if (latest != original) {
+                    aiJob = null
                     _state.update {
                         it.copy(
                             aiBusy = false,
@@ -676,17 +680,23 @@ class EditorViewModel(
                         )
                     }
                 } else {
+                    aiJob = null
                     applyAiTextResult(label, original, result)
                 }
             } catch (e: CancellationException) {
-                _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
+                if (aiJob === myJob) {
+                    aiJob = null
+                    _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
+                }
                 throw e
             } catch (e: AiException) {
-                if (draftClosed) return@launch
+                if (draftClosed || aiJob !== myJob || _state.value.isSaving) return@launch
+                aiJob = null
                 _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
                 _messages.tryEmit("AI ${label}失败: ${sanitizeError(e.message, apiKey)}")
             } catch (_: Exception) {
-                if (draftClosed) return@launch
+                if (draftClosed || aiJob !== myJob || _state.value.isSaving) return@launch
+                aiJob = null
                 _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
                 _messages.tryEmit("AI ${label}失败，请重试")
             } finally {
@@ -697,17 +707,21 @@ class EditorViewModel(
                 }
             }
         }
+        aiJob = myJob
+        myJob.start()
     }
 
     fun cancelAiRequest() {
         if (!_state.value.aiBusy) return
-        aiJob?.cancel()
+        val job = aiJob
         aiJob = null
+        job?.cancel()
         _state.update { it.copy(aiBusy = false, aiActionLabel = "") }
         _messages.tryEmit("已取消 AI 处理，保留原文")
     }
 
     fun resolveAiDecision(applyResult: Boolean) {
+        if (_state.value.isSaving || draftClosed) return
         val pending = _state.value.aiPendingDecision ?: return
         if (!applyResult) {
             _state.update { it.copy(aiPendingDecision = null, aiBusy = false) }
@@ -719,7 +733,7 @@ class EditorViewModel(
     }
 
     private fun applyAiTextResult(label: String, undoOriginal: String, result: String) {
-        if (draftClosed) return
+        if (draftClosed || _state.value.isSaving) return
         _state.update { current ->
             current.copy(
                 content = result,
@@ -750,7 +764,7 @@ class EditorViewModel(
 
     fun requestAiTagSuggestions() {
         val current = _state.value
-        if (!loaded || draftClosed || current.loading) return
+        if (!loaded || draftClosed || current.loading || current.isSaving) return
         if (current.aiTagLoading) return
         val config = aiConfigProvider()
         if (!config.chatConfigured) {
@@ -774,18 +788,20 @@ class EditorViewModel(
         }
         val apiKey = config.chat.apiKey
         aiTagJob?.cancel()
-        aiTagJob = viewModelScope.launch {
+        lateinit var myJob: Job
+        myJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var client: AiClient? = null
             try {
                 val activeClient = aiClientFactory(config.chat.baseUrl, apiKey)
                 client = activeClient
                 val suggestions = activeClient.suggestTags(config.chat.model, content, existingTags)
-                if (draftClosed) return@launch
+                if (draftClosed || aiTagJob !== myJob || _state.value.isSaving) return@launch
                 val selected = if (suggestions.any { it.existing }) {
                     suggestions.filter { it.existing }.map { it.tag }.toSet()
                 } else {
                     suggestions.map { it.tag }.toSet()
                 }
+                aiTagJob = null
                 _state.update {
                     it.copy(
                         aiTagLoading = false,
@@ -794,10 +810,14 @@ class EditorViewModel(
                     )
                 }
             } catch (e: CancellationException) {
-                _state.update { it.copy(aiTagLoading = false, aiTagOpen = false) }
+                if (aiTagJob === myJob) {
+                    aiTagJob = null
+                    _state.update { it.copy(aiTagLoading = false, aiTagOpen = false) }
+                }
                 throw e
             } catch (e: AiException) {
-                if (draftClosed) return@launch
+                if (draftClosed || aiTagJob !== myJob || _state.value.isSaving) return@launch
+                aiTagJob = null
                 _state.update {
                     it.copy(
                         aiTagLoading = false,
@@ -805,7 +825,8 @@ class EditorViewModel(
                     )
                 }
             } catch (_: Exception) {
-                if (draftClosed) return@launch
+                if (draftClosed || aiTagJob !== myJob || _state.value.isSaving) return@launch
+                aiTagJob = null
                 _state.update {
                     it.copy(aiTagLoading = false, aiTagError = "生成标签建议失败，请重试")
                 }
@@ -816,6 +837,8 @@ class EditorViewModel(
                 }
             }
         }
+        aiTagJob = myJob
+        myJob.start()
     }
 
     fun toggleAiTag(tag: String) {
@@ -825,8 +848,9 @@ class EditorViewModel(
     }
 
     fun closeAiTagModal() {
-        aiTagJob?.cancel()
+        val job = aiTagJob
         aiTagJob = null
+        job?.cancel()
         _state.update {
             it.copy(
                 aiTagOpen = false,
@@ -839,6 +863,7 @@ class EditorViewModel(
     }
 
     fun applySelectedAiTags() {
+        if (_state.value.isSaving) return
         val currentState = _state.value
         val chosen = currentState.aiTagSuggestions
             .filter { it.tag in currentState.aiTagSelected }
@@ -850,8 +875,9 @@ class EditorViewModel(
         if (draftClosed) return
         val latest = _state.value.content
         val next = appendTagsToContent(latest, chosen)
-        aiTagJob?.cancel()
+        val tagJob = aiTagJob
         aiTagJob = null
+        tagJob?.cancel()
         if (next == latest) {
             _state.update {
                 it.copy(
@@ -880,10 +906,30 @@ class EditorViewModel(
     }
 
     private fun cancelAiForClose() {
-        aiJob?.cancel()
+        val textJob = aiJob
         aiJob = null
-        aiTagJob?.cancel()
+        textJob?.cancel()
+        val tagJob = aiTagJob
         aiTagJob = null
+        tagJob?.cancel()
+        _state.update {
+            it.copy(
+                aiBusy = false,
+                aiActionLabel = "",
+                aiTagOpen = false,
+                aiTagLoading = false,
+                aiPendingDecision = null,
+            )
+        }
+    }
+
+    private fun cancelAiForSave() {
+        val textJob = aiJob
+        aiJob = null
+        textJob?.cancel()
+        val tagJob = aiTagJob
+        aiTagJob = null
+        tagJob?.cancel()
         _state.update {
             it.copy(
                 aiBusy = false,
@@ -1001,6 +1047,7 @@ class EditorViewModel(
             _messages.tryEmit("尚未连接服务器")
             return
         }
+        cancelAiForSave()
         autosaveJob?.cancel()
         _state.update { it.copy(isSaving = true, conflict = null) }
         viewModelScope.launch {

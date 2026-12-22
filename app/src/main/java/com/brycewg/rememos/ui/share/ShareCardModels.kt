@@ -143,6 +143,140 @@ data class LimitedShareContent(
 
 const val MAX_SHARE_CONTENT_CHARS = 2400
 const val MAX_SHARE_CONTENT_LINES = 70
+const val MAX_SHARE_EXPORT_HEIGHT_PX = 12000
+const val SHARE_EXPORT_TEXTURE_MARGIN_PX = 128
+const val MAX_SHARE_ATTACHMENT_IMAGES = 4
+const val MAX_SHARE_TOTAL_IMAGES = 12
+const val MAX_SHARE_DECODED_PIXELS = 2_000_000
+
+data class ShareContentBudget(
+    val maxChars: Int = MAX_SHARE_CONTENT_CHARS,
+    val maxLines: Int = MAX_SHARE_CONTENT_LINES,
+)
+
+fun initialShareContentBudget(): ShareContentBudget = ShareContentBudget()
+
+/** Number of code points in the trimmed original note, matching the desktop share footer. */
+fun shareOriginalWordCount(content: String): Int {
+    val trimmed = content.trim()
+    return if (trimmed.isEmpty()) 0 else trimmed.codePointCount(0, trimmed.length)
+}
+
+/** Pixel height cap for an exported share card, bounded by both 12000px and texture size. */
+fun shareExportHeightLimit(maxTextureSizePx: Int?): Int {
+    val texture = maxTextureSizePx?.takeIf { it > 0 }
+        ?.let { (it - SHARE_EXPORT_TEXTURE_MARGIN_PX).coerceAtLeast(1) }
+    return minOf(MAX_SHARE_EXPORT_HEIGHT_PX, texture ?: MAX_SHARE_EXPORT_HEIGHT_PX)
+}
+
+/**
+ * Computes a smaller character/line budget after the rendered card exceeded the export height
+ * cap. Tags and the footer stay outside [content], so only the body is shortened until the
+ * complete card (including tags/footer) fits. Returns null when it already fits or cannot shrink.
+ */
+fun shrinkShareContentBudget(
+    content: String,
+    current: ShareContentBudget,
+    measuredHeightPx: Int,
+    maxHeightPx: Int,
+): ShareContentBudget? {
+    if (measuredHeightPx <= 0 || maxHeightPx <= 0 || measuredHeightPx <= maxHeightPx) return null
+    val limited = limitShareContent(content, current.maxChars, current.maxLines)
+    val visible = if (limited.truncated) limited.text.removeSuffix("\n\n…") else limited.text
+    val visibleChars = (if (visible.isEmpty()) 0 else visible.codePointCount(0, visible.length)).coerceAtLeast(1)
+    val visibleLines = visible.count { it == '\n' } + 1
+    val ratio = (maxHeightPx.toDouble() / measuredHeightPx.toDouble() * 0.90)
+        .coerceIn(0.10, 0.90)
+    var nextChars = (visibleChars * ratio).toInt().coerceAtLeast(1)
+    var nextLines = (visibleLines * ratio).toInt().coerceAtLeast(1)
+    if (nextChars >= visibleChars && nextLines >= visibleLines) {
+        if (visibleChars > 1) {
+            nextChars = visibleChars - 1
+        } else if (visibleLines > 1) {
+            nextLines = visibleLines - 1
+        } else {
+            return null
+        }
+    }
+    val next = ShareContentBudget(
+        maxChars = nextChars.coerceAtMost(current.maxChars),
+        maxLines = nextLines.coerceAtMost(current.maxLines),
+    )
+    if (next == current && visibleChars <= 1 && visibleLines <= 1) return null
+    if (next.maxChars >= current.maxChars && next.maxLines >= current.maxLines) return null
+    return next
+}
+
+data class ShareImagePlan(
+    val attachmentUrls: List<String>,
+    val inlineUrls: List<String>,
+    val skippedInlineUrls: List<String>,
+    val skippedAttachmentCount: Int,
+) {
+    val urls: List<String> get() = (attachmentUrls + inlineUrls).distinct()
+}
+
+/**
+ * Selects a bounded image set: at most 4 displayed attachments, inline URLs only from the
+ * truncated body, and a combined cap of 12 images. Skipped inline URLs are reported so the
+ * renderer can draw a text placeholder instead of a blank slot.
+ */
+fun planShareImages(
+    contentAfterTruncation: String,
+    attachmentImageUrls: List<String>,
+    maxAttachments: Int = MAX_SHARE_ATTACHMENT_IMAGES,
+    maxTotal: Int = MAX_SHARE_TOTAL_IMAGES,
+): ShareImagePlan {
+    val attachments = attachmentImageUrls
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    val shownAttachments = attachments.take(maxAttachments.coerceAtLeast(0))
+    val inlineCandidates = extractMarkdownImageUrls(contentAfterTruncation)
+    val selectedInline = mutableListOf<String>()
+    val skippedInline = mutableListOf<String>()
+    var total = shownAttachments.size
+    for (url in inlineCandidates) {
+        if (url in shownAttachments) {
+            if (url !in selectedInline) selectedInline += url
+            continue
+        }
+        if (total >= maxTotal) {
+            skippedInline += url
+        } else {
+            selectedInline += url
+            total++
+        }
+    }
+    return ShareImagePlan(
+        attachmentUrls = shownAttachments,
+        inlineUrls = selectedInline,
+        skippedInlineUrls = skippedInline,
+        skippedAttachmentCount = (attachments.size - shownAttachments.size).coerceAtLeast(0),
+    )
+}
+
+/** Picks a power-of-two decode sample based on display width and a pixel-count ceiling. */
+fun calculateShareSampleSize(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    targetWidthPx: Int,
+    maxPixels: Int = MAX_SHARE_DECODED_PIXELS,
+): Int {
+    if (sourceWidth <= 0 || sourceHeight <= 0) return 1
+    val target = targetWidthPx.coerceAtLeast(1)
+    var sample = 1
+    while (sourceWidth / (sample * 2) >= target && sample < (1 shl 20)) {
+        sample *= 2
+    }
+    while (
+        (sourceWidth.toLong() / sample) * (sourceHeight.toLong() / sample) > maxPixels &&
+        sample < (1 shl 20)
+    ) {
+        sample *= 2
+    }
+    return sample
+}
 
 /** Limits very long notes by both character and line budget to keep the exported bitmap bounded. */
 fun limitShareContent(

@@ -28,8 +28,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,18 +47,21 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.remote.memos.MemosResult
-import com.brycewg.rememos.domain.model.formatMemoDate
+import com.brycewg.rememos.data.share.SHARE_EXPORT_DIR_NAME
+import com.brycewg.rememos.data.share.ShareExportCache
 import com.brycewg.rememos.ui.notes.MemoUiModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -69,7 +75,7 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,69 +89,191 @@ fun ShareCardDialog(
     onMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val shareExportCache = remember(context) {
+        ShareExportCache(File(context.cacheDir, SHARE_EXPORT_DIR_NAME))
+    }
     var themeId by rememberSaveable { mutableStateOf(SHARE_THEMES.first().id) }
     var showDate by rememberSaveable { mutableStateOf(true) }
     var showTags by rememberSaveable { mutableStateOf(true) }
     var showWatermark by rememberSaveable { mutableStateOf(true) }
-    var preloaded by remember(memo?.name) { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
-    var imagesLoading by remember(memo?.name) { mutableStateOf(false) }
+    var preloaded by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var imagesLoading by remember { mutableStateOf(false) }
+    var imagesLoadedOnce by remember { mutableStateOf(false) }
     var exportBusy by remember { mutableStateOf(false) }
     val graphicsLayer = rememberGraphicsLayer()
 
-    val theme = shareThemeById(themeId)
-    val limited = remember(memo?.content) { limitShareContent(memo?.content.orEmpty()) }
-    val urls = remember(memo?.name, memo?.content, memo?.attachments) {
-        val attachmentUrls = memo?.attachments
+    val resetKey = listOf(memo?.name, memo?.content, showDate, showTags, showWatermark)
+    var budget by remember(resetKey) { mutableStateOf(initialShareContentBudget()) }
+    var heightTruncated by remember(resetKey) { mutableStateOf(false) }
+    val originalContent = memo?.content.orEmpty()
+    val originalWordCount = remember(originalContent) { shareOriginalWordCount(originalContent) }
+    val limited = remember(originalContent, budget) {
+        limitShareContent(originalContent, budget.maxChars, budget.maxLines)
+    }
+    val attachmentImageUrls = remember(memo?.name, memo?.attachments) {
+        memo?.attachments
             ?.filter { it.isImage }
             ?.map { it.url }
             .orEmpty()
-        val markdownUrls = extractMarkdownImageUrls(memo?.content.orEmpty())
-        (attachmentUrls + markdownUrls).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
-    val attachmentBitmaps = remember(memo?.attachments, preloaded) {
-        memo?.attachments
-            ?.filter { it.isImage }
-            ?.mapNotNull { preloaded[it.url] }
-            .orEmpty()
+    val imagePlan = remember(limited.text, attachmentImageUrls) {
+        planShareImages(limited.text, attachmentImageUrls)
+    }
+    val urls = remember(imagePlan) { imagePlan.urls }
+    val attachmentBitmaps = remember(imagePlan, preloaded) {
+        imagePlan.attachmentUrls.mapNotNull { preloaded[it] }
+    }
+    var cardWidthPx by remember(memo?.name) { mutableIntStateOf(0) }
+    var measuredText by remember(memo?.name) { mutableStateOf<String?>(null) }
+    var measuredHeightPx by remember(memo?.name) { mutableIntStateOf(0) }
+    var heightLimitPx by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(show) {
+        if (show && heightLimitPx == null) {
+            heightLimitPx = withContext(Dispatchers.Default) { resolveShareExportHeightLimitPx() }
+        }
     }
 
-    LaunchedEffect(show, urls) {
-        if (!show) return@LaunchedEffect
-        if (urls.isEmpty()) {
-            preloaded = emptyMap()
+    DisposableEffect(preloaded) {
+        val held = preloaded
+        onDispose { recycleShareBitmaps(held) }
+    }
+
+    val targetWidthPx = remember(cardWidthPx) {
+        if (cardWidthPx <= 0) {
+            0
+        } else {
+            with(density) {
+                (cardWidthPx - 76.dp.toPx()).coerceAtLeast(120.dp.toPx()).roundToInt()
+            }
+        }
+    }
+
+    LaunchedEffect(show, urls, targetWidthPx) {
+        if (!show) {
+            if (preloaded.isNotEmpty()) preloaded = emptyMap()
             imagesLoading = false
+            imagesLoadedOnce = false
             return@LaunchedEffect
         }
+        if (urls.isEmpty()) {
+            if (preloaded.isNotEmpty()) preloaded = emptyMap()
+            imagesLoading = false
+            imagesLoadedOnce = false
+            return@LaunchedEffect
+        }
+        imagesLoadedOnce = false
         imagesLoading = true
+        if (targetWidthPx <= 0) return@LaunchedEffect
         val client = clientProvider()
         val semaphore = Semaphore(2)
-        val loaded = coroutineScope {
-            urls.map { url ->
-                async(Dispatchers.IO) {
-                    semaphore.withPermit {
-                        val bytes = try {
-                            if (client == null) null else {
-                                when (val result = client.downloadBytes(url)) {
-                                    is MemosResult.Success -> result.value
-                                    else -> null
+        val loaded = LinkedHashMap<String, ImageBitmap>()
+        val lock = Any()
+        var committed = false
+        try {
+            coroutineScope {
+                for (url in urls) {
+                    launch(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val bytes = try {
+                                if (client == null) null else {
+                                    when (val result = client.downloadBytes(url)) {
+                                        is MemosResult.Success -> result.value
+                                        else -> null
+                                    }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                val bitmap = decodeShareBitmap(bytes, targetWidthPx)
+                                if (bitmap != null) {
+                                    synchronized(lock) { loaded[url] = bitmap }
                                 }
                             }
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (bytes == null || bytes.isEmpty()) {
-                            url to null
-                        } else {
-                            url to decodeShareBitmap(bytes)
                         }
                     }
                 }
-            }.awaitAll()
-        }.mapNotNull { (url, bitmap) -> bitmap?.let { url to it } }.toMap()
-        preloaded = loaded
-        imagesLoading = false
+            }
+            ensureActive()
+            preloaded = loaded.toMap()
+            committed = true
+            imagesLoading = false
+            imagesLoadedOnce = true
+        } finally {
+            if (!committed) {
+                val leftovers = synchronized(lock) { loaded.values.toList() }
+                recycleShareBitmapsList(leftovers)
+            }
+        }
     }
+
+    val attachmentNotice = remember(imagePlan, preloaded, imagesLoadedOnce, imagesLoading) {
+        val notes = mutableListOf<String>()
+        if (imagePlan.skippedAttachmentCount > 0) {
+            notes += "另有 ${imagePlan.skippedAttachmentCount} 张附件图片未显示（最多显示 $MAX_SHARE_ATTACHMENT_IMAGES 张）"
+        }
+        if (!imagesLoading && imagesLoadedOnce) {
+            val failed = imagePlan.attachmentUrls.count { it !in preloaded }
+            if (failed > 0) notes += "有 $failed 张附件图片未加载"
+        }
+        notes.joinToString("\n").ifBlank { null }
+    }
+    val inlineImagePlaceholders = remember(imagePlan, preloaded, imagesLoading, imagesLoadedOnce) {
+        buildMap {
+            for (url in imagePlan.skippedInlineUrls) {
+                put(url, "图片超出数量上限")
+            }
+            for (url in imagePlan.inlineUrls) {
+                if (url !in preloaded) {
+                    put(
+                        url,
+                        if (imagesLoading || !imagesLoadedOnce) "图片加载中…" else "图片未加载",
+                    )
+                }
+            }
+        }
+    }
+
+    val heightLimit = heightLimitPx
+    val cardFits = heightLimit != null &&
+        measuredText == limited.text &&
+        measuredHeightPx > 0 &&
+        measuredHeightPx <= heightLimit
+    val cardOverflowUnresolved = heightLimit != null &&
+        measuredText == limited.text &&
+        measuredHeightPx > heightLimit
+
+    LaunchedEffect(
+        measuredText,
+        measuredHeightPx,
+        heightLimitPx,
+        limited.text,
+        budget,
+        originalContent,
+    ) {
+        val limit = heightLimitPx ?: return@LaunchedEffect
+        if (measuredText != limited.text || measuredHeightPx <= 0 || measuredHeightPx <= limit) {
+            return@LaunchedEffect
+        }
+        val next = shrinkShareContentBudget(
+            content = originalContent,
+            current = budget,
+            measuredHeightPx = measuredHeightPx,
+            maxHeightPx = limit,
+        ) ?: return@LaunchedEffect
+        if (next != budget) {
+            budget = next
+            heightTruncated = true
+        }
+    }
+
+    val theme = shareThemeById(themeId)
+    val truncated = limited.truncated || heightTruncated
 
     val dateText = remember(memo?.displayTimeEpochMs, memo?.createTimeEpochMs) {
         val timestamp = memo?.displayTimeEpochMs?.takeIf { it > 0L } ?: memo?.createTimeEpochMs ?: 0L
@@ -158,7 +286,7 @@ fun ShareCardDialog(
     }
 
     fun launchExport(actionLabel: String, block: suspend (ByteArray) -> Unit) {
-        if (exportBusy || imagesLoading || memo == null) return
+        if (exportBusy || imagesLoading || memo == null || !cardFits) return
         exportBusy = true
         scope.launch {
             try {
@@ -173,6 +301,10 @@ fun ShareCardDialog(
                 }
                 block(bytes)
                 onMessage("${actionLabel}成功")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: OutOfMemoryError) {
+                onMessage("${actionLabel}失败：图片过大，请减少内容或图片后重试")
             } catch (_: Exception) {
                 onMessage("${actionLabel}失败，请重试")
             } finally {
@@ -249,9 +381,16 @@ fun ShareCardDialog(
                 ShareTogglePill("显示落款与字数", showWatermark) { showWatermark = !showWatermark }
             }
 
-            if (limited.truncated) {
+            if (truncated) {
                 Text(
                     text = "笔记较长，分享图片已截断以防止图片过大（原文共 ${limited.totalChars} 字）",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = com.brycewg.rememos.ui.theme.rememosWarningColor(),
+                )
+            }
+            if (cardOverflowUnresolved) {
+                Text(
+                    text = "卡片高度仍超过导出上限，请关闭部分显示选项后重试",
                     style = MiuixTheme.textStyles.footnote1,
                     color = com.brycewg.rememos.ui.theme.rememosWarningColor(),
                 )
@@ -275,29 +414,38 @@ fun ShareCardDialog(
                     .padding(10.dp),
             ) {
                 if (memo != null) {
-                    ShareCardGraphic(
-                        content = limited.text,
-                        tags = memo.tags,
-                        images = attachmentBitmaps,
-                        inlineImages = preloaded,
-                        pinned = memo.pinned,
-                        dateText = dateText,
-                        theme = theme,
-                        options = ShareCardOptions(
-                            showDate = showDate,
-                            showTags = showTags,
-                            showWatermark = showWatermark,
-                            authorName = authorName,
-                        ),
-                        modifier = Modifier
-                            .drawWithContent {
-                                graphicsLayer.record {
-                                    this@drawWithContent.drawContent()
+                    key(limited.text) {
+                        ShareCardGraphic(
+                            content = limited.text,
+                            tags = memo.tags,
+                            images = attachmentBitmaps,
+                            inlineImages = preloaded,
+                            originalWordCount = originalWordCount,
+                            inlineImagePlaceholders = inlineImagePlaceholders,
+                            attachmentNotice = attachmentNotice,
+                            pinned = memo.pinned,
+                            dateText = dateText,
+                            theme = theme,
+                            options = ShareCardOptions(
+                                showDate = showDate,
+                                showTags = showTags,
+                                showWatermark = showWatermark,
+                                authorName = authorName,
+                            ),
+                            modifier = Modifier
+                                .onSizeChanged { size ->
+                                    cardWidthPx = size.width
+                                    measuredText = limited.text
+                                    measuredHeightPx = size.height
                                 }
-                                drawLayer(graphicsLayer)
-                            }
-                            .heightIn(max = 2200.dp),
-                    )
+                                .drawWithContent {
+                                    graphicsLayer.record {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    drawLayer(graphicsLayer)
+                                },
+                        )
+                    }
                 }
             }
 
@@ -305,14 +453,16 @@ fun ShareCardDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val enabled = !imagesLoading && !exportBusy && memo != null
+                val enabled = cardFits && !imagesLoading && !exportBusy && memo != null
                 TextButton(
                     text = if (exportBusy) "导出中..." else "分享 PNG",
                     enabled = enabled,
                     onClick = {
                         launchExport("分享") { bytes ->
                             withContext(Dispatchers.Main) {
-                                val file = writeSharePngToCache(context, bytes, theme.id)
+                                val file = withContext(Dispatchers.IO) {
+                                    shareExportCache.writePng(bytes, theme.id)
+                                }
                                 val uri = FileProvider.getUriForFile(
                                     context,
                                     "${context.packageName}.fileprovider",
@@ -348,7 +498,9 @@ fun ShareCardDialog(
                     onClick = {
                         launchExport("复制图片") { bytes ->
                             withContext(Dispatchers.Main) {
-                                val file = writeSharePngToCache(context, bytes, theme.id)
+                                val file = withContext(Dispatchers.IO) {
+                                    shareExportCache.writePng(bytes, theme.id)
+                                }
                                 val uri = FileProvider.getUriForFile(
                                     context,
                                     "${context.packageName}.fileprovider",
@@ -407,30 +559,37 @@ private fun ShareTogglePill(
     }
 }
 
-private fun decodeShareBitmap(bytes: ByteArray): ImageBitmap? {
+private fun decodeShareBitmap(bytes: ByteArray, targetWidthPx: Int): ImageBitmap? {
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-        var sample = 1
-        while (maxSide / sample > 1400) sample *= 2
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = calculateShareSampleSize(
+            sourceWidth = bounds.outWidth,
+            sourceHeight = bounds.outHeight,
+            targetWidthPx = targetWidthPx,
+        )
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
     }
 }
 
-private suspend fun writeSharePngToCache(context: Context, bytes: ByteArray, themeId: String): File =
-    withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "share_exports").apply { mkdirs() }
-        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(
-            Instant.now().atZone(ZoneId.systemDefault()),
-        )
-        val file = File(dir, "rememos-$themeId-$stamp-${System.nanoTime()}.png")
-        file.writeBytes(bytes)
-        file
+private fun recycleShareBitmaps(images: Map<String, ImageBitmap>) {
+    recycleShareBitmapsList(images.values.toList())
+}
+
+private fun recycleShareBitmapsList(bitmaps: List<ImageBitmap>) {
+    for (bitmap in bitmaps) {
+        runCatching {
+            val androidBitmap = bitmap.asAndroidBitmap()
+            if (!androidBitmap.isRecycled) androidBitmap.recycle()
+        }
     }
+}
 
 private suspend fun saveSharePngToMediaStore(context: Context, bytes: ByteArray, themeId: String): Boolean =
     withContext(Dispatchers.IO) {

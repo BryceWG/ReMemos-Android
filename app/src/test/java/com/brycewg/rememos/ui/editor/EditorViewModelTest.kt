@@ -1117,4 +1117,166 @@ class EditorViewModelTest {
         assertTrue(memoRequests.isEmpty())
         assertEquals(1, aiRequests.size)
     }
+
+    @Test
+    fun saveCancelsInFlightAiRequestAndDoesNotApplyItsResult() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val postStarted = CompletableDeferred<Unit>()
+        val releasePost = CompletableDeferred<Unit>()
+        val memoRequests = mutableListOf<HttpRequestData>()
+        val client = client(memoRequests) { request ->
+            when (request.method) {
+                HttpMethod.Post -> {
+                    postStarted.complete(Unit)
+                    releasePost.await()
+                    json(
+                        memoJson(
+                            content = "原文",
+                            name = "memos/11111111-1111-1111-1111-111111111111",
+                            updateTime = "2026-12-22T10:01:00Z",
+                        ),
+                    )
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val aiStarted = CompletableDeferred<Unit>()
+        val aiGate = CompletableDeferred<Unit>()
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(mutableListOf()) {
+                aiStarted.complete(Unit)
+                aiGate.await()
+                json(chatResponse("AI 覆盖"))
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("原文")
+        vm.requestAiOptimizeFormat()
+        waitUntil { aiStarted.isCompleted && vm.state.value.aiBusy }
+
+        vm.save()
+        waitUntil { vm.state.value.isSaving && postStarted.isCompleted }
+        assertFalse(vm.state.value.aiBusy)
+        aiGate.complete(Unit)
+        Thread.sleep(100)
+        assertEquals("原文", vm.state.value.content)
+
+        releasePost.complete(Unit)
+        waitUntil { vm.state.value.shouldExit }
+        assertEquals("原文", vm.state.value.content)
+    }
+
+    @Test
+    fun canceledAiCallbackDoesNotClearNewAiTaskState() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val client = client(mutableListOf()) { error("no memo request expected") }
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirstCancel = CompletableDeferred<Unit>()
+        val secondGate = CompletableDeferred<Unit>()
+        var calls = 0
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(mutableListOf()) {
+                calls++
+                if (calls == 1) {
+                    firstStarted.complete(Unit)
+                    try {
+                        CompletableDeferred<Unit>().await()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        withContext(NonCancellable) { releaseFirstCancel.await() }
+                        throw e
+                    }
+                    error("unreachable")
+                } else {
+                    secondGate.await()
+                    json(chatResponse("新结果"))
+                }
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("原文")
+        vm.requestAiOptimizeFormat()
+        waitUntil { firstStarted.isCompleted && vm.state.value.aiBusy }
+        vm.cancelAiRequest()
+        assertFalse(vm.state.value.aiBusy)
+
+        vm.requestAiOptimizeFormat()
+        waitUntil { vm.state.value.aiBusy && vm.state.value.aiActionLabel == "排版" }
+        releaseFirstCancel.complete(Unit)
+        Thread.sleep(120)
+        assertTrue(vm.state.value.aiBusy)
+        assertEquals("排版", vm.state.value.aiActionLabel)
+        assertEquals("原文", vm.state.value.content)
+
+        secondGate.complete(Unit)
+        waitUntil { vm.state.value.content == "新结果" }
+        assertFalse(vm.state.value.aiBusy)
+    }
+
+    @Test
+    fun canceledTagCallbackDoesNotClearNewTagTaskState() = runBlocking {
+        val store = MutationTestStore()
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val client = client(mutableListOf()) { error("no memo request expected") }
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirstCancel = CompletableDeferred<Unit>()
+        val secondGate = CompletableDeferred<Unit>()
+        var calls = 0
+        val vm = createViewModel(
+            store = store,
+            drafts = drafts,
+            files = files,
+            client = client,
+            aiConfigProvider = { testAiConfig() },
+            aiClientFactory = aiClientFactory(mutableListOf()) {
+                calls++
+                if (calls == 1) {
+                    firstStarted.complete(Unit)
+                    try {
+                        CompletableDeferred<Unit>().await()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        withContext(NonCancellable) { releaseFirstCancel.await() }
+                        throw e
+                    }
+                    error("unreachable")
+                } else {
+                    secondGate.await()
+                    json(chatResponse("""["#新标签"]"""))
+                }
+            },
+        )
+        waitUntil { !vm.state.value.loading }
+        vm.onContentChanged("内容")
+        vm.requestAiTagSuggestions()
+        waitUntil { firstStarted.isCompleted && vm.state.value.aiTagLoading }
+        vm.closeAiTagModal()
+        assertFalse(vm.state.value.aiTagOpen)
+        assertFalse(vm.state.value.aiTagLoading)
+
+        vm.requestAiTagSuggestions()
+        waitUntil { vm.state.value.aiTagOpen && vm.state.value.aiTagLoading }
+        releaseFirstCancel.complete(Unit)
+        Thread.sleep(120)
+        assertTrue(vm.state.value.aiTagOpen)
+        assertTrue(vm.state.value.aiTagLoading)
+        assertTrue(vm.state.value.aiTagSuggestions.isEmpty())
+
+        secondGate.complete(Unit)
+        waitUntil { vm.state.value.aiTagSuggestions.isNotEmpty() && !vm.state.value.aiTagLoading }
+        assertEquals("新标签", vm.state.value.aiTagSuggestions.single().tag)
+    }
 }

@@ -101,6 +101,14 @@ interface MemoLocalStore {
 
     suspend fun getAllForAccount(accountKey: String): List<MemoEntity>
 
+    /** Non-archived memo names only; used by semantic search without loading memo bodies. */
+    suspend fun getActiveMemoNames(accountKey: String): Set<String> =
+        getAllForAccount(accountKey)
+            .asSequence()
+            .filterNot { it.state.equals("ARCHIVED", ignoreCase = true) }
+            .map { it.name }
+            .toSet()
+
     /**
      * Writes an optimistic content change and an `UPDATE_CONTENT` pending op atomically.
      * The pending op protects the row from an in-flight full sync's older snapshot.
@@ -239,6 +247,9 @@ class RoomMemoLocalStore(
 
     override suspend fun getAllForAccount(accountKey: String): List<MemoEntity> =
         memoDao.getAllForAccount(accountKey)
+
+    override suspend fun getActiveMemoNames(accountKey: String): Set<String> =
+        memoDao.getActiveNamesForAccount(accountKey).toSet()
 
     override suspend fun setOptimisticContent(
         accountKey: String,

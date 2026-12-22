@@ -18,6 +18,7 @@ data class UpdateUiState(
     val available: ReleaseInfo? = null,
     val statusMessage: String = "",
     val lastError: String? = null,
+    val dismissedVersion: String? = null,
 )
 
 class UpdateManager(
@@ -46,6 +47,13 @@ class UpdateManager(
         scope.launch {
             val prefs = runCatching { preferences.snapshot() }.getOrNull()
             checkInternal(manual = manual, customUrl = prefs?.updateCheckUrl.orEmpty())
+        }
+    }
+
+    /** Hides the timeline update banner for this session without changing update preferences. */
+    fun dismissAvailableUpdate() {
+        _state.update { state ->
+            state.copy(dismissedVersion = state.available?.version)
         }
     }
 

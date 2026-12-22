@@ -36,9 +36,12 @@ import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.data.repository.MemoWriteCoordinator
 import com.brycewg.rememos.data.repository.SessionDataCleaner
+import com.brycewg.rememos.data.share.SHARE_EXPORT_DIR_NAME
+import com.brycewg.rememos.data.share.ShareExportCache
 import com.brycewg.rememos.data.update.UpdateManager
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
+import java.io.File
 
 val appModule = module {
     single<DataStore<Preferences>> { androidContext().rememosDataStore }
@@ -51,6 +54,9 @@ val appModule = module {
     single { UpdateManager(preferences = get(), currentVersion = BuildConfig.VERSION_NAME) }
     single<ImageAuthStore> { (androidContext() as ReMemosApp).imageAuthStore }
     single<ImageCacheCleaner> { ImageCacheManager(androidContext()) }
+    single {
+        ShareExportCache(File(androidContext().cacheDir, SHARE_EXPORT_DIR_NAME))
+    }
 
     single<ReMemosDatabase> {
         Room.databaseBuilder(
@@ -93,6 +99,7 @@ val appModule = module {
             imageCacheManager = get(),
             draftFiles = get(),
             embeddingManager = get(),
+            shareExportCache = get(),
         )
     }
     single {

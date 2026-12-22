@@ -1,5 +1,6 @@
 package com.brycewg.rememos.ui.share
 
+import android.graphics.Paint
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,13 +23,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
-import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -36,7 +40,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -69,14 +72,45 @@ private class SafeShareUriHandler(private val delegate: UriHandler) : UriHandler
     }
 }
 
+private class SharePlaceholderPainter(
+    private val label: String,
+    private val background: Color,
+    private val foreground: Color,
+) : Painter() {
+    override val intrinsicSize: Size = Size(420f, 120f)
+
+    override fun DrawScope.onDraw() {
+        drawRoundRect(
+            color = background,
+            cornerRadius = CornerRadius(12.dp.toPx()),
+        )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = foreground.toArgb()
+            textSize = minOf(16.dp.toPx(), size.height * 0.34f).coerceAtLeast(8f)
+            textAlign = Paint.Align.CENTER
+        }
+        val metrics = paint.fontMetrics
+        val baseline = size.height / 2f - (metrics.ascent + metrics.descent) / 2f
+        drawContext.canvas.nativeCanvas.drawText(label, size.width / 2f, baseline, paint)
+    }
+}
+
 private class PreloadedImageTransformer(
     private val images: Map<String, ImageBitmap>,
+    private val placeholderLabels: Map<String, String>,
+    private val placeholderBg: Color,
+    private val placeholderFg: Color,
 ) : ImageTransformer {
     @Composable
     override fun transform(link: String): ImageData {
         val bitmap = images[link]
-        val painter: Painter = remember(link, bitmap) {
-            if (bitmap != null) BitmapPainter(bitmap) else ColorPainter(Color.Transparent)
+        val label = placeholderLabels[link] ?: "图片未加载"
+        val painter: Painter = remember(link, bitmap, label, placeholderBg, placeholderFg) {
+            if (bitmap != null) {
+                BitmapPainter(bitmap)
+            } else {
+                SharePlaceholderPainter(label, placeholderBg, placeholderFg)
+            }
         }
         return ImageData(painter)
     }
@@ -98,6 +132,9 @@ fun ShareCardGraphic(
     tags: List<String>,
     images: List<ImageBitmap>,
     inlineImages: Map<String, ImageBitmap>,
+    originalWordCount: Int,
+    inlineImagePlaceholders: Map<String, String> = emptyMap(),
+    attachmentNotice: String? = null,
     pinned: Boolean,
     dateText: String,
     theme: ShareTheme,
@@ -108,9 +145,6 @@ fun ShareCardGraphic(
     val noteSize = typography.noteFontSize.coerceIn(12, 22)
     val noteFont = typography.noteFontFamily
     val codeFont = typography.codeFontFamily ?: FontFamily.Monospace
-    val wordCount = content.trim().let { text ->
-        if (text.isEmpty()) 0 else text.codePointCount(0, text.length)
-    }
 
     Column(
         modifier = modifier
@@ -178,10 +212,11 @@ fun ShareCardGraphic(
                 codeFont = codeFont,
                 preserveLineBreaks = typography.preserveLineBreaks,
                 inlineImages = inlineImages,
+                inlineImagePlaceholders = inlineImagePlaceholders,
             )
 
             if (images.isNotEmpty()) {
-                val shown = images.take(4)
+                val shown = images.take(MAX_SHARE_ATTACHMENT_IMAGES)
                 if (shown.size == 1) {
                     Image(
                         bitmap = shown[0],
@@ -217,6 +252,18 @@ fun ShareCardGraphic(
                         }
                     }
                 }
+            }
+            if (!attachmentNotice.isNullOrBlank()) {
+                Text(
+                    text = attachmentNotice,
+                    style = TextStyle(fontSize = 12.sp, color = theme.muted),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(theme.codeBg)
+                        .border(1.dp, theme.cardBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
             }
 
             if (options.showTags && tags.isNotEmpty()) {
@@ -272,7 +319,7 @@ fun ShareCardGraphic(
                         )
                     }
                     Text(
-                        text = "$wordCount 字",
+                        text = "$originalWordCount 字",
                         style = TextStyle(fontSize = 11.sp, color = theme.muted),
                     )
                 }
@@ -290,6 +337,7 @@ private fun ShareMarkdown(
     codeFont: FontFamily,
     preserveLineBreaks: Boolean,
     inlineImages: Map<String, ImageBitmap>,
+    inlineImagePlaceholders: Map<String, String>,
 ) {
     val parsed = remember(content) { parseMarkdown(content) }
     if (parsed !is State.Success) {
@@ -428,7 +476,14 @@ private fun ShareMarkdown(
             },
         )
     }
-    val transformer = remember(inlineImages) { PreloadedImageTransformer(inlineImages) }
+    val transformer = remember(inlineImages, inlineImagePlaceholders, theme.cardBorder, theme.muted) {
+        PreloadedImageTransformer(
+            images = inlineImages,
+            placeholderLabels = inlineImagePlaceholders,
+            placeholderBg = theme.codeBg,
+            placeholderFg = theme.muted,
+        )
+    }
     val uriHandler = LocalUriHandler.current
     val safeUriHandler = remember(uriHandler) { SafeShareUriHandler(uriHandler) }
     CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
@@ -462,6 +517,3 @@ private fun AnnotatedString.Builder.appendShareTagHighlighted(text: String, tagC
     }
     if (cursor < text.length) append(text.substring(cursor))
 }
-
-@Suppress("unused")
-private fun unusedBuildAnnotatedString(): AnnotatedString = buildAnnotatedString { }

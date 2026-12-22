@@ -28,13 +28,11 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.brycewg.rememos.data.ai.AiConfigRepository
 import com.brycewg.rememos.data.ai.sanitizeError
 import com.brycewg.rememos.domain.model.AI_PROVIDER_PRESETS
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AiConfig
 import com.brycewg.rememos.domain.model.AiProviderConfig
-import com.brycewg.rememos.domain.model.AiProviderPreset
 import com.brycewg.rememos.domain.model.PolishPreset
 import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.domain.model.aiPresetBaseUrl
@@ -760,10 +758,6 @@ private fun SettingsSecretField(
         },
     )
 }
-
-@Suppress("unused")
-private fun unusedAiRef(repo: AiConfigRepository, preset: AiProviderPreset) = Unit
-
 
 private fun originKey(raw: String): String? {
     val uri = try {

@@ -321,6 +321,7 @@ fun NotesPage(
                     ),
                 ) {
                     val availableUpdate = updateState.available
+                        ?.takeIf { it.version != updateState.dismissedVersion }
                     if (availableUpdate != null && !uiState.isArchivedView && !uiState.batchMode) {
                         item(key = "notes-update-banner") {
                             Card(
@@ -351,22 +352,30 @@ fun NotesPage(
                                             )
                                         }
                                     }
-                                    TextButton(
-                                        text = "前往下载",
-                                        onClick = {
-                                            val target = availableUpdate.downloadUrl
-                                                .trim()
-                                                .takeIf { it.startsWith("https://", ignoreCase = true) }
-                                                ?: DEFAULT_RELEASES_URL
-                                            try {
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(target)),
-                                                )
-                                            } catch (_: Exception) {
-                                                // Ignore missing browser.
-                                            }
-                                        },
-                                    )
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        TextButton(
+                                            text = "前往下载",
+                                            onClick = {
+                                                val target = availableUpdate.downloadUrl
+                                                    .trim()
+                                                    .takeIf { it.startsWith("https://", ignoreCase = true) }
+                                                    ?: DEFAULT_RELEASES_URL
+                                                try {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(target)),
+                                                    )
+                                                } catch (_: Exception) {
+                                                    // Ignore missing browser.
+                                                }
+                                            },
+                                        )
+                                        TextButton(
+                                            text = "关闭",
+                                            onClick = {
+                                                services.updateManager.dismissAvailableUpdate()
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -117,7 +117,6 @@ private data class BatchViewState(
     val progress: String?,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
 private data class PagingState(
     val filter: MemoListFilter,
     val sort: MemoSortSettings,
@@ -130,6 +129,7 @@ private data class NotesPagedPrefs(
     val pageSize: Int,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NotesViewModel(
     private val account: AccountInfo,
     private val localStore: MemoLocalStore,
@@ -346,6 +346,7 @@ class NotesViewModel(
         }
         if (preferences != null) {
             viewModelScope.launch {
+                var pageSizeInitialized = false
                 preferences.preferences
                     .map {
                         NotesPagedPrefs(
@@ -356,7 +357,12 @@ class NotesViewModel(
                     .distinctUntilChanged()
                     .collect { paged ->
                         if (paged.sort != _sort.value) _sort.value = paged.sort
-                        if (paged.pageSize != pageSize.value) {
+                        if (!pageSizeInitialized) {
+                            // Apply the saved page size without throwing away restored paging
+                            // state/page count during process recreation.
+                            pageSizeInitialized = true
+                            pageSize.value = paged.pageSize
+                        } else if (paged.pageSize != pageSize.value) {
                             pageSize.value = paged.pageSize
                             resetPaging()
                         }

@@ -1,7 +1,11 @@
 package com.brycewg.rememos.ui.notes
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.lifecycle.SavedStateHandle
 import com.brycewg.rememos.data.local.MemoEntity
+import com.brycewg.rememos.data.local.prefs.AppPreferences
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.repository.MemoBatchService
 import com.brycewg.rememos.data.repository.MemoSyncManager
@@ -20,6 +24,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -380,5 +386,45 @@ class NotesViewModelTest {
         } finally {
             collector.cancel()
         }
+    }
+
+    @Test
+    fun firstPageSizePreferenceKeepsRestoredPagesButLaterSettingChangeResetsPaging() = runBlocking {
+        val store = MutationTestStore((1..120).map { memo("memos/$it") })
+        val coordinator = MemoWriteCoordinator(store)
+        val dataStore = NotesTestDataStore()
+        val prefs = AppPreferences(dataStore)
+        prefs.setPageSize(50)
+        val saved = SavedStateHandle(mapOf("notes_loaded_pages" to 3))
+        val vm = NotesViewModel(
+            account = account,
+            localStore = store,
+            syncManager = MemoSyncManager(store),
+            taskToggleService = MemoTaskToggleService(coordinator),
+            batchService = MemoBatchService(coordinator),
+            clientProvider = { null },
+            preferences = prefs,
+            savedStateHandle = saved,
+        )
+        waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.memos.size == 120 }
+        assertEquals(3, saved.get<Int>("notes_loaded_pages"))
+        assertEquals(3, vm.uiState.value.memos.size / 50 + if (vm.uiState.value.memos.size % 50 > 0) 1 else 0)
+
+        prefs.setPageSize(20)
+        waitUntil {
+            saved.get<Int>("notes_loaded_pages") == 1 &&
+                vm.uiState.value.memos.size == 20
+        }
+        assertEquals(20, vm.uiState.value.memos.size)
+    }
+}
+
+private class NotesTestDataStore : DataStore<Preferences> {
+    private val state = MutableStateFlow<Preferences>(emptyPreferences())
+    override val data: Flow<Preferences> = state
+    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+        val updated = transform(state.value)
+        state.value = updated
+        return updated
     }
 }

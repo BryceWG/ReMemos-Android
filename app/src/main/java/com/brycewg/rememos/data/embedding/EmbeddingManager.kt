@@ -619,7 +619,7 @@ class EmbeddingManager(
         }
         sb.append("\nModel: ").append(model.trim())
         sb.append("\nEmbedImages: ").append(embedImages)
-        return sb.toString()
+        return hashText(sb.toString())
     }
 
     internal suspend fun buildMemoEmbeddingText(
@@ -733,11 +733,7 @@ class EmbeddingManager(
         if (vector == null) return SemanticSearchResult(error = "语义搜索失败：未返回有效向量")
 
         val liveNames = try {
-            localStore.getAllForAccount(accountKey)
-                .asSequence()
-                .filterNot { it.state.equals("ARCHIVED", ignoreCase = true) }
-                .map { it.name }
-                .toSet()
+            localStore.getActiveMemoNames(accountKey)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

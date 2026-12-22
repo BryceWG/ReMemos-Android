@@ -5,6 +5,8 @@ import com.brycewg.rememos.data.local.MemoEntity
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.local.planFullSync
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
+import com.brycewg.rememos.data.share.SHARE_EXPORT_DIR_NAME
+import com.brycewg.rememos.data.share.ShareExportCache
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -38,7 +40,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 
 private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
     val memos = linkedMapOf(key(initial.accountKey, initial.name) to initial)
@@ -450,10 +454,14 @@ class MemoTaskToggleServiceTest {
                 CompletableDeferred<Unit>().await()
                 error("unreachable")
             }
+            val shareRoot = Files.createTempDirectory("task-share-cache-test").toFile()
+            val shareDir = File(shareRoot, SHARE_EXPORT_DIR_NAME).apply { mkdirs() }
+            val sharedFile = File(shareDir, "shared.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
             val cleaner = AppSessionDataCleaner(
                 writeCoordinator = service.coordinator,
                 syncManager = MemoSyncManager(store),
                 imageCacheManager = ImageCacheCleaner { },
+                shareExportCache = ShareExportCache(shareDir),
             )
             val job = service.submitToggle(accountKey, name, 1, true, client)
             assertNotNull(job)
@@ -471,6 +479,7 @@ class MemoTaskToggleServiceTest {
             assertTrue(events.contains("finalize"))
             assertTrue(events.contains("clear"))
             assertTrue(events.indexOf("finalize") < events.indexOf("clear"))
+            assertTrue(!sharedFile.exists())
 
             cleaner.beginSessionWrites()
             val nextClient = client { request ->
