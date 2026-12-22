@@ -41,6 +41,7 @@ import java.io.IOException
 internal class FakeDraftDao : DraftDao {
     private val drafts = LinkedHashMap<String, DraftEntity>()
     private val version = MutableStateFlow(0)
+    var failUpsert: Boolean = false
     private fun key(accountKey: String, draftKey: String) = "$accountKey\u0000$draftKey"
 
     override suspend fun get(accountKey: String, draftKey: String): DraftEntity? =
@@ -59,6 +60,7 @@ internal class FakeDraftDao : DraftDao {
         version.map { drafts.values.count { it.accountKey == accountKey } }
 
     override suspend fun upsert(draft: DraftEntity) {
+        if (failUpsert) throw IOException("forced draft write failure")
         drafts[key(draft.accountKey, draft.draftKey)] = draft
         version.value++
     }
@@ -1272,5 +1274,121 @@ class MemoMutationServiceTest {
         assertTrue(store.getMemo(accountKey, name)!!.pinned)
         assertEquals("PRIVATE", store.getMemo(accountKey, name)!!.visibility)
         coordinator.enableWrites()
+    }
+
+    @Test
+    fun createDoesNotSendPostWhenUnknownMarkerCannotBePersisted() = runBlocking {
+        val store = MutationTestStore()
+        val dao = FakeDraftDao()
+        val drafts = EditorDraftRepository(dao)
+        val submitted = savedDraft(
+            drafts,
+            content = "new note",
+            draftKey = NEW_DRAFT_KEY,
+            target = null,
+        )
+        dao.failUpsert = true
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { error("no request expected") }
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val result = service.create(
+            accountKey = accountKey,
+            currentUserResource = "users/1",
+            content = "new note",
+            visibility = "PRIVATE",
+            attachments = emptyList(),
+            submittedDraft = submitted,
+            client = client,
+        )
+        assertTrue(result is MemoMutationResult.Failure)
+        assertTrue(requests.isEmpty())
+        assertTrue(store.memos.isEmpty())
+    }
+
+    @Test
+    fun attachmentPatchPersistsUnknownBeforeSendingAndBlocksWhenMarkerFails() = runBlocking {
+        val oldAttachment = """{"name":"attachments/old","filename":"old.png","type":"image/png","size":"10"}"""
+        val newAttachment = """{"name":"attachments/new","filename":"new.txt","type":"text/plain","size":"5"}"""
+        val uploaded = DraftAttachment(
+            id = "new-file",
+            filename = "new.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = null,
+            attachment = com.brycewg.rememos.data.remote.memos.AttachmentDto(
+                name = "attachments/new",
+                filename = "new.txt",
+                type = "text/plain",
+                size = "5",
+            ),
+            status = DraftAttachmentStatus.UPLOADED,
+        )
+        val store = MutationTestStore(listOf(memo(content = "base", attachmentsJson = "[$oldAttachment]")))
+        val dao = FakeDraftDao()
+        val drafts = EditorDraftRepository(dao)
+        val submitted = savedDraft(
+            drafts,
+            content = "base",
+            attachments = listOf(uploaded),
+        )
+        // First attempt: marker persistence fails -> no PATCH is sent.
+        dao.failUpsert = true
+        val blockedRequests = mutableListOf<HttpRequestData>()
+        val blockedClient = client(blockedRequests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> json(memoJson(content = "base", attachments = oldAttachment))
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoMutationService(MemoWriteCoordinator(store), drafts)
+        val blocked = service.saveEdit(
+            accountKey = accountKey,
+            name = name,
+            currentUserResource = "users/1",
+            content = "base",
+            visibility = "PRIVATE",
+            baseUpdateTimeEpochMs = baseMs,
+            submittedDraft = submitted,
+            client = blockedClient,
+        )
+        assertTrue(blocked is MemoMutationResult.Failure)
+        assertTrue(blockedRequests.none { it.method == HttpMethod.Patch })
+
+        // Second attempt: marker is durable while PATCH is in flight; order-insensitive attachment
+        // comparison still recognizes the applied state on timeout confirmation.
+        dao.failUpsert = false
+        var markerDuringPatch = false
+        var getCount = 0
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> {
+                    getCount++
+                    if (getCount == 1) {
+                        json(memoJson(content = "base", attachments = oldAttachment))
+                    } else {
+                        json(memoJson(content = "base", attachments = "$newAttachment,$oldAttachment"))
+                    }
+                }
+                HttpMethod.Patch -> {
+                    markerDuringPatch = drafts.getDraft(accountKey, name)?.outcomeUnknown == true
+                    throw IOException("response lost")
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val applied = service.saveEdit(
+            accountKey = accountKey,
+            name = name,
+            currentUserResource = "users/1",
+            content = "base",
+            visibility = "PRIVATE",
+            baseUpdateTimeEpochMs = baseMs,
+            submittedDraft = drafts.getDraft(accountKey, name),
+            client = client,
+        )
+        assertTrue("result=$applied", applied is MemoMutationResult.Success)
+        assertTrue(markerDuringPatch)
+        assertNull(drafts.getDraft(accountKey, name))
     }
 }

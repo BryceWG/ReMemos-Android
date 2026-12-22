@@ -533,15 +533,19 @@ class EditorViewModel(
                     )
                 }.getOrNull()
             }
+            val storedOutcomeUnknown = updated?.outcomeUnknown ?: withContext(Dispatchers.IO) {
+                runCatching { drafts.getDraft(accountKey, draftKey)?.outcomeUnknown }.getOrNull()
+            } ?: false
             _state.update { state ->
                 val attachments = updated?.attachments
                     ?: state.attachments.filterNot { it.id == attachmentId }
                 state.copy(
                     attachments = attachments,
                     progressById = state.progressById - attachmentId,
+                    outcomeUnknown = storedOutcomeUnknown,
                 ).withDerivedDirty()
             }
-            if (attachment.uploaded && !current.outcomeUnknown) {
+            if (attachment.uploaded && !storedOutcomeUnknown) {
                 clientProvider()?.let { client ->
                     mutationService.submitCleanupOrphanAttachments(
                         accountKey = accountKey,
@@ -570,7 +574,15 @@ class EditorViewModel(
             draftClosed = true
             importJobs.forEach { it.cancel() }
             autosaveJob?.cancel()
-            _state.update { it.copy(shouldExit = true) }
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    val stored = runCatching { drafts.getDraft(accountKey, draftKey) }.getOrNull()
+                    runCatching { drafts.deleteDraft(accountKey, draftKey) }
+                    stored?.attachments?.forEach { fileStore.delete(it.localPath) }
+                    current.attachments.forEach { fileStore.delete(it.localPath) }
+                }
+                _state.update { it.copy(shouldExit = true) }
+            }
         }
     }
 
@@ -585,7 +597,15 @@ class EditorViewModel(
     fun keepDraftAndExit() {
         autosaveJob?.cancel()
         viewModelScope.launch {
-            runCatching { persistDraft(allowSaving = false) }
+            val saved = try {
+                persistDraft(allowSaving = false)
+            } catch (_: Exception) {
+                null
+            }
+            if (_state.value.isDirty && saved == null) {
+                _messages.tryEmit("无法保存本地草稿，请重试")
+                return@launch
+            }
             draftClosed = true
             importJobs.forEach { it.cancel() }
             _state.update { it.copy(showDiscardDialog = false, shouldExit = true) }
@@ -704,22 +724,27 @@ class EditorViewModel(
         }
     }
 
-    private fun handleSaveResult(result: MemoMutationResult) {
+    private suspend fun handleSaveResult(result: MemoMutationResult) {
+        val storedUnknown = withContext(Dispatchers.IO) {
+            runCatching { drafts.getDraft(accountKey, draftKey)?.outcomeUnknown }.getOrNull()
+        } ?: false
         when (result) {
             is MemoMutationResult.Success -> {
                 draftClosed = true
                 importJobs.forEach { it.cancel() }
-                _state.update { it.copy(isSaving = false, shouldExit = true) }
+                _state.update { it.copy(isSaving = false, shouldExit = true, outcomeUnknown = false) }
             }
             is MemoMutationResult.Conflict -> {
-                _state.update { it.copy(isSaving = false, conflict = result.latest, outcomeUnknown = false) }
+                _state.update {
+                    it.copy(isSaving = false, conflict = result.latest, outcomeUnknown = storedUnknown)
+                }
             }
             is MemoMutationResult.Unknown -> {
-                _state.update { it.copy(isSaving = false, outcomeUnknown = true) }
+                _state.update { it.copy(isSaving = false, outcomeUnknown = storedUnknown) }
                 _messages.tryEmit(result.message)
             }
             is MemoMutationResult.Failure -> {
-                _state.update { it.copy(isSaving = false, outcomeUnknown = false) }
+                _state.update { it.copy(isSaving = false, outcomeUnknown = storedUnknown) }
                 _messages.tryEmit(result.message)
             }
         }
@@ -742,7 +767,7 @@ class EditorViewModel(
                 stored?.attachments?.forEach { fileStore.delete(it.localPath) }
                 current.attachments.forEach { fileStore.delete(it.localPath) }
             }
-            val outcomeUnknown = stored?.outcomeUnknown ?: current.outcomeUnknown
+            val outcomeUnknown = stored?.outcomeUnknown ?: false
             val attachments = stored?.attachments ?: current.attachments
             if (!outcomeUnknown) {
                 clientProvider()?.let { client ->

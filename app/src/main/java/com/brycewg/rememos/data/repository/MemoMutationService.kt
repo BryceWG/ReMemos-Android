@@ -393,7 +393,7 @@ class MemoMutationService(
         val finalAttachments = mergeAttachmentLists(latestDto.attachments, additionalAttachments)
         val finalNames = attachmentNames(finalAttachments)
         val finalAttachmentsJson = encodeAttachmentList(finalAttachments)
-        val attachmentsChanged = finalNames != latestNames
+        val attachmentsChanged = finalNames.toSet() != latestNames.toSet()
         val contentChanged = trimmed != latestEntity.content
         val visibilityChanged = !newVisibility.equals(latestEntity.visibility, ignoreCase = true)
 
@@ -413,7 +413,7 @@ class MemoMutationService(
         } else {
             latestEntity.content != before.content ||
                 !latestEntity.visibility.equals(before.visibility, ignoreCase = true) ||
-                latestNames != attachmentNames(decodeAttachments(before.attachmentsJson))
+                latestNames.toSet() != attachmentNames(decodeAttachments(before.attachmentsJson)).toSet()
         }
         if (changedElsewhere) {
             finalize(latestEntity)
@@ -430,6 +430,13 @@ class MemoMutationService(
             visibility = newVisibility.takeIf { visibilityChanged },
             attachments = finalAttachments.takeIf { attachmentsChanged },
         )
+        if (request.attachments != null) {
+            // Persist the unknown-outcome marker before the request leaves the device so a
+            // process kill mid-PATCH cannot make a later discard delete an attached server file.
+            if (!markDraftUnknown(submittedDraft, true)) {
+                return MemoMutationResult.Failure("无法保存本地草稿，请重试")
+            }
+        }
         val outcome = performOptimisticPatch(
             client = client,
             before = latestEntity,
@@ -440,12 +447,12 @@ class MemoMutationService(
             matchesApplied = { dto ->
                 (!contentChanged || dto.content == trimmed) &&
                     (!visibilityChanged || dto.visibility.equals(newVisibility, ignoreCase = true)) &&
-                    (!attachmentsChanged || attachmentNames(dto.attachments) == finalNames)
+                    (!attachmentsChanged || attachmentNames(dto.attachments).toSet() == finalNames.toSet())
             },
             matchesReverted = { dto ->
                 dto.content == latestEntity.content &&
                     dto.visibility.equals(latestEntity.visibility, ignoreCase = true) &&
-                    attachmentNames(dto.attachments) == latestNames
+                    attachmentNames(dto.attachments).toSet() == latestNames.toSet()
             },
             toEntity = { dto ->
                 dto.toEntityPreserving(accountKey, latestEntity, finalAttachmentsJson)
@@ -496,7 +503,6 @@ class MemoMutationService(
         if (submittedDraft?.outcomeUnknown == true) {
             when (val precheck = confirmCreatedMemo(memoName, client)) {
                 is CreateConfirm.Found -> {
-                    markDraftUnknown(submittedDraft, false)
                     return applyExistingCreatedMemo(
                         accountKey,
                         currentUserResource,
@@ -513,6 +519,11 @@ class MemoMutationService(
                     return MemoMutationResult.Unknown("结果未知，请先刷新确认，避免重复新建")
                 }
             }
+        }
+        // Mark the draft unknown before POST so a process kill after sending cannot lead to
+        // orphan-attachment cleanup deleting files that may already be attached to the new memo.
+        if (!markDraftUnknown(submittedDraft, true)) {
+            return MemoMutationResult.Failure("无法保存本地草稿，请重试")
         }
         val request = CreateMemoRequest(
             content = trimmed,
@@ -618,7 +629,6 @@ class MemoMutationService(
     ): MemoMutationResult {
         return when (val confirm = confirmCreatedMemo(memoName, client)) {
             is CreateConfirm.Found -> {
-                markDraftUnknown(submittedDraft, false)
                 applyExistingCreatedMemo(
                     accountKey,
                     currentUserResource,
@@ -879,13 +889,15 @@ class MemoMutationService(
         MemoMutationResult.Failure("当前会话已结束，无法操作")
     }
 
-    private suspend fun markDraftUnknown(draft: EditorDraft?, unknown: Boolean) {
-        if (draft == null) return
-        val repo = drafts ?: return
-        try {
-            repo.markOutcomeUnknown(draft.accountKey, draft.draftKey, unknown)
+    private suspend fun markDraftUnknown(draft: EditorDraft?, unknown: Boolean): Boolean {
+        if (draft == null) return true
+        val repo = drafts ?: return false
+        return try {
+            repo.markOutcomeUnknown(draft.accountKey, draft.draftKey, unknown) != null
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            // Draft flag is best effort; the in-memory outcome is still returned to the caller.
+            false
         }
     }
 

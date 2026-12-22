@@ -31,6 +31,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -160,7 +161,7 @@ class EditorViewModelTest {
         )
     }
 
-    private fun waitUntil(timeoutMs: Long = 3_000, condition: () -> Boolean) {
+    private suspend fun waitUntil(timeoutMs: Long = 3_000, condition: suspend () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (condition()) return
@@ -467,5 +468,203 @@ class EditorViewModelTest {
         waitUntil { requests.any { it.method == HttpMethod.Delete } }
         assertEquals("/api/attachments/uploaded-1", requests.single().url.encodedPath)
         assertTrue(drafts.getDraft(accountKey, name)?.attachments?.isEmpty() ?: true)
+    }
+
+    @Test
+    fun processKilledDuringCreateDiscardRestoresUnknownDraftAndDoesNotDeleteAttachment() = runBlocking {
+        val store = MutationTestStore()
+        val dao = FakeDraftDao()
+        val drafts = EditorDraftRepository(dao)
+        val files = FakeAttachmentFiles()
+        val uploaded = DraftAttachment(
+            id = "new-file",
+            filename = "new.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = null,
+            attachment = com.brycewg.rememos.data.remote.memos.AttachmentDto(
+                name = "attachments/uploaded-1",
+                filename = "new.txt",
+                type = "text/plain",
+                size = "5",
+            ),
+            status = DraftAttachmentStatus.UPLOADED,
+        )
+        drafts.saveDraft(
+            EditorDraft(
+                accountKey = accountKey,
+                draftKey = NEW_DRAFT_KEY,
+                targetMemoName = null,
+                content = "new note",
+                visibility = "PRIVATE",
+                attachments = listOf(uploaded),
+                updatedAtMs = 1L,
+            ),
+        )
+        val postStarted = CompletableDeferred<Unit>()
+        val releasePost = CompletableDeferred<Unit>()
+        val createRequests = mutableListOf<HttpRequestData>()
+        val createClient = client(createRequests) { request ->
+            when (request.method) {
+                HttpMethod.Post -> {
+                    postStarted.complete(Unit)
+                    releasePost.await()
+                    json("""{"message":"bad request"}""", HttpStatusCode.BadRequest)
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val firstVm = createViewModel(store, drafts, files, createClient)
+        waitUntil { !firstVm.state.value.loading }
+        assertTrue(firstVm.state.value.draftRestored)
+        firstVm.save()
+        waitUntil { postStarted.isCompleted }
+        // The unknown marker must already be durable while the POST is still in flight.
+        assertEquals(true, drafts.getDraft(accountKey, NEW_DRAFT_KEY)?.outcomeUnknown)
+
+        // Simulate a fresh process restoring the draft, then the user discards it.
+        val discardRequests = mutableListOf<HttpRequestData>()
+        val discardClient = client(discardRequests) { request ->
+            error("discard must not issue ${request.method} ${request.url.encodedPath}")
+        }
+        val restoredVm = createViewModel(store, drafts, files, discardClient)
+        waitUntil { !restoredVm.state.value.loading }
+        assertTrue(restoredVm.state.value.draftRestored)
+        assertTrue(restoredVm.state.value.outcomeUnknown)
+        restoredVm.confirmDiscardAndExit()
+        waitUntil { restoredVm.state.value.shouldExit }
+        Thread.sleep(100)
+        assertTrue(discardRequests.isEmpty())
+        assertNull(drafts.getDraft(accountKey, NEW_DRAFT_KEY))
+
+        releasePost.complete(Unit)
+        waitUntil { !firstVm.state.value.isSaving }
+        assertTrue(createRequests.none { it.method == HttpMethod.Delete })
+    }
+
+    @Test
+    fun unknownEditRetryWithFailedGetKeepsUnknownFlagAndRemoveAttachmentDoesNotDelete() = runBlocking {
+        val oldAttachment = """{"name":"attachments/old","filename":"old.png","type":"image/png","size":"10"}"""
+        val store = MutationTestStore(listOf(memo(content = "base", attachmentsJson = "[$oldAttachment]")))
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val uploaded = DraftAttachment(
+            id = "new-file",
+            filename = "new.txt",
+            mimeType = "text/plain",
+            sizeBytes = 5,
+            localPath = null,
+            attachment = com.brycewg.rememos.data.remote.memos.AttachmentDto(
+                name = "attachments/uploaded-1",
+                filename = "new.txt",
+                type = "text/plain",
+                size = "5",
+            ),
+            status = DraftAttachmentStatus.UPLOADED,
+        )
+        drafts.saveDraft(
+            EditorDraft(
+                accountKey = accountKey,
+                draftKey = name,
+                targetMemoName = name,
+                content = "changed",
+                visibility = "PRIVATE",
+                attachments = listOf(uploaded),
+                baseUpdateTimeEpochMs = baseMs,
+                updatedAtMs = 1L,
+            ),
+        )
+        val requests = mutableListOf<HttpRequestData>()
+        var getCount = 0
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> {
+                    getCount++
+                    if (getCount == 1) {
+                        json(memoJson(content = "base", attachments = oldAttachment))
+                    } else {
+                        throw java.io.IOException("get failed")
+                    }
+                }
+                HttpMethod.Patch -> throw java.io.IOException("patch timeout")
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val vm = createViewModel(store, drafts, files, client, targetMemoName = name)
+        waitUntil { !vm.state.value.loading }
+        assertTrue(vm.state.value.draftRestored)
+
+        vm.save()
+        waitUntil { !vm.state.value.isSaving && vm.state.value.outcomeUnknown }
+        assertEquals(true, drafts.getDraft(accountKey, name)?.outcomeUnknown)
+
+        // Retry save: GET fails before a PATCH is sent, so the stored draft stays outcomeUnknown.
+        vm.save()
+        // GETs retry once on transport failure: first save (GET + PATCH + 2 confirm GETs), retry save (2 GETs).
+        waitUntil {
+            !vm.state.value.isSaving &&
+                requests.count { it.method == HttpMethod.Get } >= 5 &&
+                requests.none { it.method == HttpMethod.Patch && requests.count { r -> r.method == HttpMethod.Patch } > 1 }
+        }
+        assertEquals(true, drafts.getDraft(accountKey, name)?.outcomeUnknown)
+        assertTrue(vm.state.value.outcomeUnknown)
+        assertTrue(requests.none { it.method == HttpMethod.Delete })
+
+        vm.removeAttachment("new-file")
+        waitUntil { vm.state.value.attachments.isEmpty() }
+        Thread.sleep(100)
+        assertTrue(requests.none { it.method == HttpMethod.Delete })
+        assertTrue(vm.state.value.outcomeUnknown)
+        assertTrue(drafts.getDraft(accountKey, name)?.attachments?.isEmpty() ?: false)
+    }
+
+    @Test
+    fun revertingContentThenBackBeforeAutosaveClearsOldDraft() = runBlocking {
+        val store = MutationTestStore(listOf(memo(content = "base")))
+        val drafts = EditorDraftRepository(FakeDraftDao())
+        val files = FakeAttachmentFiles()
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { error("no request expected") }
+        val vm = createViewModel(store, drafts, files, client, targetMemoName = name)
+        waitUntil { !vm.state.value.loading }
+
+        vm.onContentChanged("changed")
+        waitUntil { drafts.getDraft(accountKey, name) != null }
+        vm.onContentChanged("base")
+        assertFalse(vm.state.value.isDirty)
+        vm.onBackRequested()
+        waitUntil { vm.state.value.shouldExit }
+        assertNull(drafts.getDraft(accountKey, name))
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun keepDraftAndExitStaysAndPromptsWhenDraftSaveFails() = runBlocking {
+        val store = MutationTestStore(listOf(memo(content = "base")))
+        val dao = FakeDraftDao()
+        val drafts = EditorDraftRepository(dao)
+        val files = FakeAttachmentFiles()
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { error("no request expected") }
+        val vm = createViewModel(store, drafts, files, client, targetMemoName = name)
+        waitUntil { !vm.state.value.loading }
+        val messages = mutableListOf<String>()
+        val collector = launch(Dispatchers.Unconfined) {
+            vm.messages.collect { messages += it }
+        }
+        try {
+            vm.onContentChanged("changed")
+            waitUntil { drafts.getDraft(accountKey, name) != null }
+            dao.failUpsert = true
+            vm.onBackRequested()
+            waitUntil { vm.state.value.showDiscardDialog }
+            vm.keepDraftAndExit()
+            waitUntil { messages.isNotEmpty() }
+            assertFalse(vm.state.value.shouldExit)
+            assertTrue(vm.state.value.showDiscardDialog)
+            assertEquals("无法保存本地草稿，请重试", messages.last())
+        } finally {
+            collector.cancel()
+        }
     }
 }
