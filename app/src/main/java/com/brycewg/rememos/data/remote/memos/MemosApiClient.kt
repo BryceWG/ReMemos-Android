@@ -5,6 +5,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
@@ -16,8 +17,11 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.URLBuilder
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationException
@@ -26,6 +30,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
@@ -323,7 +328,10 @@ class MemosApiClient(
         return MemosResult.InvalidResponse("服务器返回的分页超过上限")
     }
 
-    suspend fun createMemo(request: CreateMemoRequest): MemosResult<MemoDto> {
+    suspend fun createMemo(
+        request: CreateMemoRequest,
+        memoId: String? = null,
+    ): MemosResult<MemoDto> {
         val base = requireBaseUrl() ?: return MemosResult.InvalidServerUrl()
         val requestToSend = if (request.visibility.isBlank()) {
             request.copy(visibility = MemosVisibility.PRIVATE)
@@ -335,9 +343,13 @@ class MemosApiClient(
         } catch (_: Exception) {
             return MemosResult.InvalidRequest("无法序列化请求")
         }
+        val url = buildUrl(
+            "$base/api/memos",
+            listOfNotNull(memoId?.trim()?.takeIf { it.isNotEmpty() }?.let { "memoId" to it }),
+        )
         return requireName(
             decodeJsonResponse(
-                executeRaw(HttpMethod.Post, "$base/api/memos", body),
+                executeRaw(HttpMethod.Post, url, body),
                 MemoDto.serializer(),
             ),
             MemoDto::name,
@@ -366,6 +378,7 @@ class MemosApiClient(
             if (request.visibility != null) add("visibility")
             if (request.pinned != null) add("pinned")
             if (request.state != null) add("state")
+            if (request.attachments != null) add("attachments")
         }
         if (masks.isEmpty()) return MemosResult.InvalidRequest("没有需要更新的字段")
         val id = name.trim().removePrefix("memos/")
@@ -399,6 +412,22 @@ class MemosApiClient(
         }
     }
 
+    suspend fun deleteAttachment(name: String): MemosResult<Unit> {
+        val base = requireBaseUrl() ?: return MemosResult.InvalidServerUrl()
+        val id = name.trim().removePrefix("attachments/")
+        if (id.isBlank()) return MemosResult.InvalidRequest("缺少附件标识")
+        return when (
+            val result = executeRaw(
+                HttpMethod.Delete,
+                "$base/api/attachments/${encodePathSegment(id)}",
+                null,
+            )
+        ) {
+            is MemosResult.Success -> MemosResult.Success(Unit)
+            else -> errorResultFrom(result)
+        }
+    }
+
     suspend fun uploadAttachment(
         filename: String,
         type: String,
@@ -421,7 +450,79 @@ class MemosApiClient(
         }
         return requireName(
             decodeJsonResponse(
-                executeRaw(HttpMethod.Post, "$base/api/attachments", body),
+                executeRaw(
+                    HttpMethod.Post,
+                    "$base/api/attachments",
+                    body,
+                    requestTimeoutMillisOverride = UPLOAD_REQUEST_TIMEOUT_MS,
+                    socketTimeoutMillisOverride = UPLOAD_SOCKET_TIMEOUT_MS,
+                ),
+                AttachmentDto.serializer(),
+            ),
+            AttachmentDto::name,
+            "服务器返回的附件信息不完整",
+        )
+    }
+
+    /**
+     * Streams a file as base64 JSON without reading the whole file (or its base64 form) into
+     * memory. Progress reports raw bytes read out of [sizeBytes].
+     */
+    suspend fun uploadAttachmentFile(
+        filename: String,
+        type: String,
+        file: java.io.File,
+        sizeBytes: Long = file.length(),
+        memo: String? = null,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ): MemosResult<AttachmentDto> {
+        val base = requireBaseUrl() ?: return MemosResult.InvalidServerUrl()
+        if (filename.isBlank()) return MemosResult.InvalidRequest("缺少文件名")
+        if (type.isBlank()) return MemosResult.InvalidRequest("缺少文件类型")
+        if (!file.isFile || !file.canRead()) return MemosResult.InvalidRequest("无法读取附件文件")
+        if (sizeBytes > MAX_DOWNLOAD_BYTES) {
+            return MemosResult.PayloadTooLarge(MAX_DOWNLOAD_BYTES, "附件超过大小上限（16 MB）")
+        }
+        val filenameJson = JsonPrimitive(filename).toString()
+        val typeJson = JsonPrimitive(type).toString()
+        val memoPart = memo?.takeIf { it.isNotBlank() }?.let { ",\"memo\":${JsonPrimitive(it)}" }.orEmpty()
+        val prefix = "{\"filename\":$filenameJson,\"type\":$typeJson,\"content\":\"".toByteArray(Charsets.UTF_8)
+        val suffix = ("\"$memoPart}").toByteArray(Charsets.UTF_8)
+        val base64Length = ((sizeBytes + 2) / 3) * 4
+        val totalContentLength = prefix.size.toLong() + base64Length + suffix.size
+        val encoder = Base64.getEncoder()
+        val streamingBody = object : OutgoingContent.WriteChannelContent() {
+            override val contentType = ContentType.Application.Json
+            override val contentLength: Long = totalContentLength
+
+            override suspend fun writeTo(channel: ByteWriteChannel) {
+                var sent = 0L
+                onProgress?.invoke(0L, sizeBytes)
+                channel.writeFully(prefix, 0, prefix.size)
+                val buffer = ByteArray(UPLOAD_READ_CHUNK_BYTES)
+                file.inputStream().use { input ->
+                    while (true) {
+                        val read = input.readNBytes(buffer, 0, buffer.size)
+                        if (read <= 0) break
+                        val encoded = encoder.encode(buffer.copyOf(read))
+                        channel.writeFully(encoded, 0, encoded.size)
+                        sent += read
+                        onProgress?.invoke(sent, sizeBytes)
+                    }
+                }
+                channel.writeFully(suffix, 0, suffix.size)
+            }
+        }
+        return requireName(
+            decodeJsonResponse(
+                executeRaw(
+                    HttpMethod.Post,
+                    "$base/api/attachments",
+                    null,
+                    bodyContent = streamingBody,
+                    requestTimeoutMillisOverride = UPLOAD_REQUEST_TIMEOUT_MS,
+                    socketTimeoutMillisOverride = UPLOAD_SOCKET_TIMEOUT_MS,
+                ),
                 AttachmentDto.serializer(),
             ),
             AttachmentDto::name,
@@ -480,6 +581,9 @@ class MemosApiClient(
         accept: String = "application/json",
         allowCrossOriginRedirects: Boolean = false,
         maxResponseBytes: Long? = null,
+        bodyContent: OutgoingContent? = null,
+        requestTimeoutMillisOverride: Long? = null,
+        socketTimeoutMillisOverride: Long? = null,
     ): MemosResult<RawResponse> {
         var url = initialUrl
         var currentMethod = method
@@ -494,8 +598,17 @@ class MemosApiClient(
                 // whole payload before our streaming size guard can cancel it.
                 httpClient.prepareRequest(url) {
                     this.method = currentMethod
+                    if (requestTimeoutMillisOverride != null) {
+                        timeout {
+                            requestTimeoutMillis = requestTimeoutMillisOverride
+                            socketTimeoutMillis = socketTimeoutMillisOverride ?: DEFAULT_SOCKET_TIMEOUT_MS
+                            connectTimeoutMillis = DEFAULT_CONNECT_TIMEOUT_MS
+                        }
+                    }
                     header(HttpHeaders.Accept, accept)
-                    if (currentBody != null && currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head) {
+                    if (bodyContent != null && currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head) {
+                        setBody(bodyContent)
+                    } else if (currentBody != null && currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head) {
                         header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                         setBody(TextContent(currentBody, ContentType.Application.Json))
                     }
@@ -715,6 +828,11 @@ class MemosApiClient(
         private const val MAX_GET_RETRIES = 1
         const val MAX_SYNC_PAGES = 200
         const val MAX_DOWNLOAD_BYTES = 16L * 1024L * 1024L
+        const val DEFAULT_CONNECT_TIMEOUT_MS = 20_000L
+        const val DEFAULT_SOCKET_TIMEOUT_MS = 20_000L
+        const val UPLOAD_REQUEST_TIMEOUT_MS = 10L * 60L * 1000L
+        const val UPLOAD_SOCKET_TIMEOUT_MS = 120_000L
+        private const val UPLOAD_READ_CHUNK_BYTES = 3 * 8192
         private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
         private val AUTH_HEADER_PATTERN = Regex("(?i)(authorization\\s*[:=]\\s*)?bearer\\s+[^\\s,;]+")
     }
@@ -725,8 +843,8 @@ private fun defaultMemosHttpClient(): HttpClient = HttpClient(OkHttp) {
     followRedirects = false
     install(HttpTimeout) {
         requestTimeoutMillis = 20_000
-        connectTimeoutMillis = 20_000
-        socketTimeoutMillis = 20_000
+        connectTimeoutMillis = MemosApiClient.DEFAULT_CONNECT_TIMEOUT_MS
+        socketTimeoutMillis = MemosApiClient.DEFAULT_SOCKET_TIMEOUT_MS
     }
     engine {
         config {

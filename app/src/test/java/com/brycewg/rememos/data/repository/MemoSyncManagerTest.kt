@@ -77,6 +77,17 @@ private class MemoryMemoStore : MemoLocalStore {
     override fun observeTimeline(accountKey: String, limit: Int): Flow<List<MemoEntity>> =
         version.map { timeline(accountKey).take(limit) }
 
+    override fun observeArchived(accountKey: String): Flow<List<MemoEntity>> =
+        version.map {
+            memos.values
+                .filter { it.accountKey == accountKey && it.state == "ARCHIVED" }
+                .sortedWith(
+                    compareByDescending<MemoEntity> { it.pinned }
+                        .thenByDescending { it.displayTimeEpochMs }
+                        .thenByDescending { it.name },
+                )
+        }
+
     override fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?> =
         version.map { memos[key(accountKey, name)] }
 
@@ -85,6 +96,9 @@ private class MemoryMemoStore : MemoLocalStore {
 
     override suspend fun getMemo(accountKey: String, name: String): MemoEntity? =
         memos[key(accountKey, name)]
+
+    override suspend fun getAllForAccount(accountKey: String): List<MemoEntity> =
+        memos.values.filter { it.accountKey == accountKey }
 
     override suspend fun setOptimisticContent(
         accountKey: String,
@@ -108,8 +122,33 @@ private class MemoryMemoStore : MemoLocalStore {
         accountKey: String,
         name: String,
         entity: MemoEntity,
-    ) {
-        memos[key(accountKey, name)] = entity.copy(accountKey = accountKey, syncStatus = "SYNCED")
+    ) = finalizeMutation(accountKey, name, entity)
+
+    override suspend fun setOptimisticMutation(
+        accountKey: String,
+        name: String,
+        entity: MemoEntity,
+        opType: String,
+    ): MemoEntity? {
+        val updated = entity.copy(accountKey = accountKey, syncStatus = "PENDING")
+        memos[key(accountKey, name)] = updated
+        pending.getOrPut(accountKey) { mutableSetOf() }.add(name)
+        version.value++
+        return updated
+    }
+
+    override suspend fun deleteMemoOptimistic(accountKey: String, name: String, changedAtMs: Long) {
+        memos.remove(key(accountKey, name))
+        pending.getOrPut(accountKey) { mutableSetOf() }.add(name)
+        version.value++
+    }
+
+    override suspend fun finalizeMutation(accountKey: String, name: String, entity: MemoEntity?) {
+        if (entity != null) {
+            memos[key(accountKey, name)] = entity.copy(accountKey = accountKey, syncStatus = "SYNCED")
+        } else {
+            memos.remove(key(accountKey, name))
+        }
         pending[accountKey]?.remove(name)
         version.value++
     }

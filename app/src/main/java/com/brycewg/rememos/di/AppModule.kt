@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.brycewg.rememos.ReMemosApp
+import com.brycewg.rememos.data.attachments.AttachmentFileStore
+import com.brycewg.rememos.data.attachments.DraftAttachmentFiles
 import com.brycewg.rememos.data.images.ImageAuthStore
 import com.brycewg.rememos.data.images.ImageCacheCleaner
 import com.brycewg.rememos.data.images.ImageCacheManager
@@ -18,9 +20,13 @@ import com.brycewg.rememos.data.local.prefs.SecureVault
 import com.brycewg.rememos.data.local.prefs.rememosDataStore
 import com.brycewg.rememos.data.repository.AccountRepository
 import com.brycewg.rememos.data.repository.AppSessionDataCleaner
+import com.brycewg.rememos.data.repository.AttachmentUploadService
+import com.brycewg.rememos.data.repository.EditorDraftRepository
+import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoMutationTracker
 import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
+import com.brycewg.rememos.data.repository.MemoWriteCoordinator
 import com.brycewg.rememos.data.repository.SessionDataCleaner
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
@@ -44,11 +50,25 @@ val appModule = module {
     }
     single { get<ReMemosDatabase>().memoDao() }
     single { get<ReMemosDatabase>().pendingOpDao() }
+    single { get<ReMemosDatabase>().draftDao() }
     single<MemoLocalStore> { RoomMemoLocalStore(get()) }
+    single { AttachmentFileStore(androidContext()) }
+    single<DraftAttachmentFiles> { get<AttachmentFileStore>() }
+    single { EditorDraftRepository(get()) }
     single { MemoMutationTracker() }
+    single { MemoWriteCoordinator(localStore = get(), mutationTracker = get()) }
     single { MemoSyncManager(localStore = get(), mutationTracker = get()) }
-    single { MemoTaskToggleService(localStore = get(), mutationTracker = get()) }
-    single<SessionDataCleaner> { AppSessionDataCleaner(get(), get(), get()) }
+    single { MemoTaskToggleService(coordinator = get()) }
+    single { MemoMutationService(coordinator = get(), drafts = get(), fileStore = get()) }
+    single { AttachmentUploadService(coordinator = get(), drafts = get(), fileStore = get()) }
+    single<SessionDataCleaner> {
+        AppSessionDataCleaner(
+            writeCoordinator = get(),
+            syncManager = get(),
+            imageCacheManager = get(),
+            draftFiles = get(),
+        )
+    }
     single {
         AccountRepository(
             preferences = get(),

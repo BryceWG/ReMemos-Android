@@ -4,12 +4,14 @@ import androidx.room3.Database
 import androidx.room3.RoomDatabase
 
 @Database(
-    entities = [MemoEntity::class, PendingOpEntity::class, SyncMetadataEntity::class],
-    version = 2,
+    entities = [MemoEntity::class, PendingOpEntity::class, SyncMetadataEntity::class, DraftEntity::class],
+    version = 3,
     exportSchema = true,
 )
 abstract class ReMemosDatabase : RoomDatabase() {
     abstract fun memoDao(): MemoDao
 
     abstract fun pendingOpDao(): PendingOpDao
+
+    abstract fun draftDao(): DraftDao
 }

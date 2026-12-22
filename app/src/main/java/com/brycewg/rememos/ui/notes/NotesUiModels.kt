@@ -6,6 +6,7 @@ import com.brycewg.rememos.data.remote.memos.AttachmentDto
 import com.brycewg.rememos.data.remote.memos.attachmentUrl
 import com.brycewg.rememos.data.remote.memos.memosJson
 import com.brycewg.rememos.domain.model.extractTags
+import com.brycewg.rememos.domain.model.isOwnedByUser
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import java.util.Locale
@@ -36,6 +37,7 @@ data class MemoUiModel(
     val displayTimeEpochMs: Long,
     val syncStatus: String,
     val canEditTasks: Boolean,
+    val canModify: Boolean,
 ) {
     val attachmentCount: Int get() = attachments.size
 }
@@ -79,7 +81,9 @@ fun MemoEntity.toUiModel(
         displayTimeEpochMs = displayTimeEpochMs,
         syncStatus = syncStatus,
         canEditTasks = currentUserResource.isBlank() ||
-            creator.trim() == currentUserResource.trim(),
+            isOwnedByUser(creator, currentUserResource),
+        canModify = currentUserResource.isNotBlank() &&
+            isOwnedByUser(creator, currentUserResource),
     )
 }
 

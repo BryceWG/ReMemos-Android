@@ -21,10 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.brycewg.rememos.R
+import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.LogoutResult
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AppThemeMode
+import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.ui.theme.ThemePreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -51,6 +54,7 @@ fun SettingsPage(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onMonetEnabledChange: (Boolean) -> Unit,
     account: AccountInfo,
+    drafts: EditorDraftRepository,
     onLogout: suspend () -> LogoutResult,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
@@ -60,6 +64,16 @@ fun SettingsPage(
     var showLogoutDialog by remember { mutableStateOf(false) }
     var isLoggingOut by remember { mutableStateOf(false) }
     var showLogoutErrorDialog by remember { mutableStateOf(false) }
+    val accountKey = remember(account) { account.accountKey() }
+    val draftCount by remember(drafts, accountKey) {
+        drafts.observeCount(accountKey)
+    }.collectAsStateWithLifecycle(initialValue = 0)
+    val logoutSummary = if (draftCount > 0) {
+        stringResource(R.string.settings_logout_summary) + "\n" +
+            stringResource(R.string.settings_logout_drafts_warning, draftCount)
+    } else {
+        stringResource(R.string.settings_logout_summary)
+    }
     val themeModeOptions = listOf(
         stringResource(R.string.settings_theme_mode_system),
         stringResource(R.string.settings_theme_mode_light),
@@ -155,7 +169,7 @@ fun SettingsPage(
             OverlayDialog(
                 show = showLogoutDialog,
                 title = stringResource(R.string.settings_logout_title),
-                summary = stringResource(R.string.settings_logout_summary),
+                summary = logoutSummary,
                 onDismissRequest = { showLogoutDialog = false },
             ) {
                 Row(

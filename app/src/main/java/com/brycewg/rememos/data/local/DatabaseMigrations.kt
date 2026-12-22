@@ -98,7 +98,30 @@ val MIGRATION_1_2: Migration = Migration(1, 2) { connection ->
     )
 }
 
-fun rememosDatabaseMigrations(): Array<Migration> = arrayOf(MIGRATION_1_2)
+/**
+ * v2 -> v3: account-scoped editor drafts persisted across rotation/background/process death.
+ */
+val MIGRATION_2_3: Migration = Migration(2, 3) { connection ->
+    connection.execSql(
+        """
+        CREATE TABLE IF NOT EXISTS `drafts` (
+            `accountKey` TEXT NOT NULL,
+            `draftKey` TEXT NOT NULL,
+            `targetMemoName` TEXT,
+            `content` TEXT NOT NULL,
+            `visibility` TEXT NOT NULL,
+            `attachmentsJson` TEXT NOT NULL,
+            `baseUpdateTimeEpochMs` INTEGER NOT NULL,
+            `updatedAtMs` INTEGER NOT NULL,
+            `newMemoId` TEXT,
+            `outcomeUnknown` INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(`accountKey`, `draftKey`)
+        )
+        """.trimIndent(),
+    )
+}
+
+fun rememosDatabaseMigrations(): Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
 private fun SQLiteConnection.execSql(sql: String) {
     val statement = prepare(sql)

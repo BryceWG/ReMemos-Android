@@ -46,8 +46,19 @@ class NotesUiTest {
             displayTimeEpochMs = 1L,
             syncStatus = "SYNCED",
         )
-        assertTrue(entity.toUiModel("https://memos.example.com", "users/1").canEditTasks)
-        assertFalse(entity.toUiModel("https://memos.example.com", "users/2").canEditTasks)
+        val own = entity.toUiModel("https://memos.example.com", "users/1")
+        assertTrue(own.canEditTasks)
+        assertTrue(own.canModify)
+        val others = entity.toUiModel("https://memos.example.com", "users/2")
+        assertFalse(others.canEditTasks)
+        assertFalse(others.canModify)
+        // Account without a resource name falls back to username: compare creator without users/.
+        assertTrue(entity.toUiModel("https://memos.example.com", "1").canEditTasks)
+        val namedByUsername = entity.copy(creator = "users/alice")
+        assertTrue(namedByUsername.toUiModel("https://memos.example.com", "alice").canEditTasks)
+        assertTrue(namedByUsername.toUiModel("https://memos.example.com", "alice").canModify)
+        assertFalse(namedByUsername.toUiModel("https://memos.example.com", "bob").canEditTasks)
+        assertFalse(namedByUsername.toUiModel("https://memos.example.com", "bob").canModify)
     }
     @Test
     fun imageGridChoosesOneTwoThreeAndFourPlusLayouts() {

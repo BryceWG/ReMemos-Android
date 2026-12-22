@@ -18,10 +18,14 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.brycewg.rememos.data.attachments.AttachmentFileStore
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.local.prefs.AppPreferences
 import com.brycewg.rememos.data.local.prefs.UserPreferences
 import com.brycewg.rememos.data.repository.AccountRepository
+import com.brycewg.rememos.data.repository.AttachmentUploadService
+import com.brycewg.rememos.data.repository.EditorDraftRepository
+import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.ui.navigation.AppRoot
@@ -41,6 +45,10 @@ class MainActivity : ComponentActivity() {
             val memoLocalStore = remember { GlobalContext.get().get<MemoLocalStore>() }
             val syncManager = remember { GlobalContext.get().get<MemoSyncManager>() }
             val taskToggleService = remember { GlobalContext.get().get<MemoTaskToggleService>() }
+            val drafts = remember { GlobalContext.get().get<EditorDraftRepository>() }
+            val fileStore = remember { GlobalContext.get().get<AttachmentFileStore>() }
+            val mutationService = remember { GlobalContext.get().get<MemoMutationService>() }
+            val uploadService = remember { GlobalContext.get().get<AttachmentUploadService>() }
             val scope = rememberCoroutineScope()
             val storedPreferences by appPreferences.preferences.collectAsStateWithLifecycle(
                 initialValue = null as UserPreferences?,
@@ -74,6 +82,10 @@ class MainActivity : ComponentActivity() {
                         memoLocalStore = memoLocalStore,
                         syncManager = syncManager,
                         taskToggleService = taskToggleService,
+                        drafts = drafts,
+                        fileStore = fileStore,
+                        mutationService = mutationService,
+                        uploadService = uploadService,
                     )
                 }
             }

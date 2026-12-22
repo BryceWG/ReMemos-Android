@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
+import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.LogoutResult
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AppThemeMode
@@ -29,6 +32,8 @@ import com.brycewg.rememos.ui.notes.NotesViewModel
 import com.brycewg.rememos.ui.settings.SettingsPage
 import com.brycewg.rememos.ui.theme.ThemePreferences
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
@@ -41,6 +46,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Schedule
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.launch
 
 enum class ShellDestination(@StringRes val labelRes: Int) {
     Notes(R.string.tab_notes),
@@ -56,8 +62,13 @@ fun AppShell(
     onMonetEnabledChange: (Boolean) -> Unit,
     account: AccountInfo,
     notesViewModel: NotesViewModel,
+    drafts: EditorDraftRepository,
     onLogout: suspend () -> LogoutResult,
     onOpenDetail: (String) -> Unit,
+    onOpenEditor: (String) -> Unit,
+    onNewMemo: () -> Unit,
+    pendingMessage: String? = null,
+    onPendingMessageShown: () -> Unit = {},
 ) {
     val destinations = remember { ShellDestination.entries }
     val pagerState = rememberPagerState(pageCount = { destinations.size })
@@ -71,6 +82,13 @@ fun AppShell(
         )
     }
     val backdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pendingMessage) {
+        val message = pendingMessage ?: return@LaunchedEffect
+        onPendingMessageShown()
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
 
     val bottomInset = with(LocalDensity.current) {
         maxOf(
@@ -97,6 +115,7 @@ fun AppShell(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MiuixTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(state = snackbarHostState) },
     ) { _ ->
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -114,6 +133,8 @@ fun AppShell(
                         ShellDestination.Notes -> NotesPage(
                             viewModel = notesViewModel,
                             onOpenDetail = onOpenDetail,
+                            onOpenEditor = onOpenEditor,
+                            onNewMemo = onNewMemo,
                             contentPadding = pageContentPadding,
                         )
                         ShellDestination.Calendar -> CalendarPage(contentPadding = pageContentPadding)
@@ -123,6 +144,7 @@ fun AppShell(
                             onThemeModeChange = onThemeModeChange,
                             onMonetEnabledChange = onMonetEnabledChange,
                             account = account,
+                            drafts = drafts,
                             onLogout = onLogout,
                             contentPadding = pageContentPadding,
                         )

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -298,36 +299,44 @@ private fun MarkdownTaskCheckbox(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
+    // The 40dp touch target overflows a compact 24dp row without increasing line height.
     Box(
         modifier = Modifier
-            .size(40.dp)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Checkbox,
-                onValueChange = onCheckedChange,
-            ),
+            .size(width = 28.dp, height = 24.dp)
+            .wrapContentSize(Alignment.Center, unbounded = true),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(20.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (checked) accentColor else Color.Transparent)
-                .border(
-                    1.5.dp,
-                    if (checked) accentColor else scheme.onSurfaceVariantSummary,
-                    RoundedCornerShape(4.dp),
+                .size(40.dp)
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = onCheckedChange,
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (checked) {
-                Text(
-                    text = "✓",
-                    color = scheme.onPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (checked) accentColor else Color.Transparent)
+                    .border(
+                        1.5.dp,
+                        if (checked) accentColor else scheme.onSurfaceVariantSummary,
+                        RoundedCornerShape(4.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (checked) {
+                    Text(
+                        text = "✓",
+                        color = scheme.onPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
     }

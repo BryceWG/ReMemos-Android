@@ -6,12 +6,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.brycewg.rememos.data.attachments.AttachmentFileStore
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.repository.AccountRepository
+import com.brycewg.rememos.data.repository.AttachmentUploadService
 import com.brycewg.rememos.data.repository.AuthState
+import com.brycewg.rememos.data.repository.EditorDraftRepository
+import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.domain.model.AppThemeMode
@@ -36,6 +43,10 @@ fun AppRoot(
     memoLocalStore: MemoLocalStore,
     syncManager: MemoSyncManager,
     taskToggleService: MemoTaskToggleService,
+    drafts: EditorDraftRepository,
+    fileStore: AttachmentFileStore,
+    mutationService: MemoMutationService,
+    uploadService: AttachmentUploadService,
 ) {
     val authState by accountRepository.authState.collectAsStateWithLifecycle()
 
@@ -62,6 +73,7 @@ fun AppRoot(
         syncManager.requestInitialSync(account, client)
     }
 
+    var pendingMessage by rememberSaveable { mutableStateOf<String?>(null) }
     val rootRoute: Route = if (loggedInAccount != null) Route.Shell else Route.Login
     val backStack = rememberNavBackStack<Route>(rootRoute)
     LaunchedEffect(rootRoute) {
@@ -112,11 +124,22 @@ fun AppRoot(
                 onMonetEnabledChange = onMonetEnabledChange,
                 account = account,
                 notesViewModel = vm,
+                drafts = drafts,
                 onLogout = { accountRepository.logout() },
                 onOpenDetail = { name ->
                     val next = Route.Detail(name)
                     if (next !in backStack) backStack.add(next)
                 },
+                onOpenEditor = { name ->
+                    val next = Route.Editor(name)
+                    if (next !in backStack) backStack.add(next)
+                },
+                onNewMemo = {
+                    val next = Route.Editor(null)
+                    if (next !in backStack) backStack.add(next)
+                },
+                pendingMessage = pendingMessage,
+                onPendingMessageShown = { pendingMessage = null },
             )
         }
         entry<Route.Detail> { route ->
@@ -135,13 +158,45 @@ fun AppRoot(
                     currentUserResource = account.userResource(),
                     localStore = memoLocalStore,
                     taskToggleService = taskToggleService,
+                    mutationService = mutationService,
+                    drafts = drafts,
+                    fileStore = fileStore,
                     clientProvider = { accountRepository.currentClient() },
                     onBack = popBack,
+                    onEdit = {
+                        val next = Route.Editor(route.name)
+                        if (next !in backStack) backStack.add(next)
+                    },
+                    onDeleted = { message ->
+                        popBack()
+                        pendingMessage = message
+                    },
                 )
             }
         }
         entry<Route.Editor> { route ->
-            EditorPage(name = route.name, onBack = popBack)
+            val account = (state as? AuthState.LoggedIn)?.account
+            if (account == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MiuixTheme.colorScheme.surface),
+                )
+            } else {
+                EditorPage(
+                    accountKey = account.accountKey(),
+                    serverUrl = account.serverUrl,
+                    currentUserResource = account.userResource(),
+                    name = route.name,
+                    localStore = memoLocalStore,
+                    drafts = drafts,
+                    fileStore = fileStore,
+                    mutationService = mutationService,
+                    uploadService = uploadService,
+                    clientProvider = { accountRepository.currentClient() },
+                    onBack = popBack,
+                )
+            }
         }
     }
 }

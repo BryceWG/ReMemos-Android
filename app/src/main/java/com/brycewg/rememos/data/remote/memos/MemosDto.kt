@@ -91,6 +91,7 @@ data class UpdateMemoRequest(
     val visibility: String? = null,
     val pinned: Boolean? = null,
     val state: String? = null,
+    val attachments: List<AttachmentDto>? = null,
 )
 
 @Serializable
