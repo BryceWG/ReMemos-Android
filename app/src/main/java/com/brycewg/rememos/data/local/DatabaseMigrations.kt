@@ -130,7 +130,7 @@ val MIGRATION_3_4: Migration = Migration(3, 4) { connection ->
     connection.execSql(
         """
         CREATE VIRTUAL TABLE IF NOT EXISTS `memos_fts` USING FTS5(
-            `accountKey`, `name`, `content`, `tagsJson`, tokenize='trigram'
+            `accountKey`, `name`, `content`, `tagsJson`, tokenize=`trigram`
         )
         """.trimIndent(),
     )
