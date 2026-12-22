@@ -143,6 +143,23 @@ class MemoPerformanceTest {
         // Pinned-first ordering remains intact at the top of the first page.
         assertTrue(firstPage.any { it.pinned })
 
+        // Simulates scrolling through ten more pages after the first two pages above.
+        val scrollStart = System.nanoTime()
+        var scrolledItems = 0
+        for (pageIndex in 2 until 12) {
+            val page = store.observeMemoPage(
+                accountKey = accountKey,
+                filter = MemoListFilter(),
+                sortField = MemoSortField.CREATE_TIME,
+                descending = true,
+                pageSize = 30,
+                offset = pageIndex * 30,
+            ).first()
+            scrolledItems += page.size
+        }
+        val scrollPagingMs = (System.nanoTime() - scrollStart) / 1_000_000
+        assertEquals(300, scrolledItems)
+
         val filterStart = System.nanoTime()
         val taskCount = store.observeMemoCount(
             accountKey,
@@ -192,10 +209,11 @@ class MemoPerformanceTest {
         val summary = "notes=$count insertFtsMs=$insertMs ftsSearchMs=$ftsMs " +
             "shortLikeMs=$shortMs tagSearchMs=$tagMs countMs=$countMs twoPagesMs=$twoPagesMs " +
             "filterCountsMs=$filterMs noChangeResyncMs=$noChangeResyncMs " +
-            "twentyChangesResyncMs=$changedResyncMs"
+            "twentyChangesResyncMs=$changedResyncMs scrollPages=10 scrollPagingMs=$scrollPagingMs"
         Log.i(TAG, summary)
         assertTrue(summary, noChangeResyncMs in 0..5_000)
         assertTrue(summary, changedResyncMs in 0..5_000)
+        assertTrue(summary, scrollPagingMs in 0..5_000)
         assertTrue(summary, insertMs in 0..30_000)
         assertTrue(summary, ftsMs in 0..5_000)
         assertTrue(summary, shortMs in 0..5_000)
