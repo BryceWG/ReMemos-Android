@@ -29,14 +29,30 @@ fun planFullSync(
     existingNames: Set<String>,
     incoming: List<MemoEntity>,
     pendingNames: Set<String>,
+    existingByName: Map<String, MemoEntity> = emptyMap(),
 ): FullSyncPlan {
     val incomingByName = LinkedHashMap<String, MemoEntity>()
     for (memo in incoming) incomingByName[memo.name] = memo
-    val upserts = incomingByName.values.filter { it.name !in pendingNames }
+    val candidates = incomingByName.values.filter { it.name !in pendingNames }
+    val upserts = if (existingByName.isEmpty()) {
+        candidates
+    } else {
+        candidates.filter { incomingMemo ->
+            val current = existingByName[incomingMemo.name]
+            current == null || !sameSyncedMemo(current, incomingMemo)
+        }
+    }
     val deleteNames = existingNames.filter { it !in incomingByName && it !in pendingNames }
     val protectedNames = (incomingByName.keys + existingNames).filter { it in pendingNames }.toSet()
     return FullSyncPlan(upserts = upserts, deleteNames = deleteNames, protectedNames = protectedNames)
 }
+
+/** Compares every persisted field (including derived hasUncheckedTasks) to skip unchanged rows. */
+private fun sameSyncedMemo(existing: MemoEntity, incoming: MemoEntity): Boolean =
+    existing.copy(
+        accountKey = incoming.accountKey,
+        syncStatus = incoming.syncStatus,
+    ) == incoming
 
 /** Local memo storage contract used by sync and UI. */
 interface MemoLocalStore {
@@ -313,14 +329,17 @@ class RoomMemoLocalStore(
         protectedNames: () -> Set<String>,
     ) {
         database.withWriteTransaction {
-            val existingNames = memoDao.getNamesForAccount(accountKey).toSet()
+            val existingByName = memoDao.getAllForAccount(accountKey).associateBy { it.name }
+            val existingNames = existingByName.keys
             val pendingNames = pendingOpDao.getTargetMemoNames(accountKey).toSet() + protectedNames()
             val incoming = (normal + archived).map { memo ->
                 memo.copy(accountKey = accountKey, syncStatus = SYNC_STATUS_SYNCED)
             }
-            val plan = planFullSync(existingNames, incoming, pendingNames)
+            val plan = planFullSync(existingNames, incoming, pendingNames, existingByName)
             if (plan.upserts.isNotEmpty()) {
-                memoDao.upsertAll(plan.upserts)
+                val changedExistingNames = plan.upserts
+                    .mapNotNull { memo -> memo.name.takeIf { it in existingNames } }
+                memoDao.upsertSyncChanges(accountKey, plan.upserts, changedExistingNames)
             }
             if (plan.deleteNames.isNotEmpty()) {
                 plan.deleteNames.chunked(DELETE_BATCH_SIZE).forEach { batch ->
@@ -423,10 +442,11 @@ private fun buildMemoWhere(accountKey: String, filter: MemoListFilter): Pair<Str
     }
     val tag = filter.tag.trim().trimStart('#').trim('/')
     if (tag.isNotEmpty()) {
-        val escaped = escapeLikeFragment(tag)
-        clauses += "(m.tagsJson LIKE ? ESCAPE '\\' OR m.tagsJson LIKE ? ESCAPE '\\')"
-        args += "%\"$escaped\"%"
-        args += "%\"$escaped/%"
+        // instr() is a literal, case-sensitive match (unlike SQLite LIKE which folds ASCII case
+        // and treats %/_ as wildcards), matching desktop tag filtering semantics.
+        clauses += "(instr(m.tagsJson, ?) > 0 OR instr(m.tagsJson, ?) > 0)"
+        args += "\"$tag\""
+        args += "\"$tag/"
     }
     if (filter.date.isNotBlank()) {
         val date = try {
@@ -448,12 +468,6 @@ private fun buildMemoWhere(accountKey: String, filter: MemoListFilter): Pair<Str
     return clauses.joinToString(" AND ") to args
 }
 
-private fun escapeLikeFragment(value: String): String = buildString {
-    for (ch in value) {
-        if (ch == '\\' || ch == '%' || ch == '_') append('\\')
-        append(ch)
-    }
-}
 
 private fun decodeTagList(tagsJson: String): List<String> {
     if (tagsJson.isBlank()) return emptyList()

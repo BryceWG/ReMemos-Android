@@ -5,6 +5,8 @@ import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.brycewg.rememos.domain.model.MemoListFilter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -159,5 +161,38 @@ class MemoSearchDatabaseTest {
         )
         store.clearAllData()
         assertTrue(store.searchMemos(accountKey, "柠檬").isEmpty())
+    }
+
+    @Test
+    fun tagFilterIsCaseSensitiveAndTreatsPercentUnderscoreLiterally() = runBlocking {
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = listOf(
+                memo("memos/work", "content", tagsJson = "[\"Work\"]"),
+                memo("memos/work-child", "content", tagsJson = "[\"Work/子\"]"),
+                memo("memos/lower", "content", tagsJson = "[\"work\"]"),
+                memo("memos/percent", "content", tagsJson = "[\"a%b\"]"),
+                memo("memos/underscore", "content", tagsJson = "[\"a_b\"]"),
+                memo("memos/plain", "content", tagsJson = "[\"axb\"]"),
+            ),
+            archived = emptyList(),
+            syncedAtEpochMs = 1L,
+        )
+        assertEquals(2, store.observeMemoCount(accountKey, MemoListFilter(tag = "Work")).first())
+        assertEquals(1, store.observeMemoCount(accountKey, MemoListFilter(tag = "work")).first())
+        assertEquals(1, store.observeMemoCount(accountKey, MemoListFilter(tag = "a%b")).first())
+        assertEquals(1, store.observeMemoCount(accountKey, MemoListFilter(tag = "a_b")).first())
+        assertEquals(0, store.observeMemoCount(accountKey, MemoListFilter(tag = "aXb")).first())
+        assertEquals(
+            listOf("memos/work", "memos/work-child"),
+            store.observeMemoPage(
+                accountKey = accountKey,
+                filter = MemoListFilter(tag = "Work"),
+                sortField = com.brycewg.rememos.domain.model.MemoSortField.CREATE_TIME,
+                descending = true,
+                pageSize = 30,
+                offset = 0,
+            ).first().map { it.name }.sorted(),
+        )
     }
 }

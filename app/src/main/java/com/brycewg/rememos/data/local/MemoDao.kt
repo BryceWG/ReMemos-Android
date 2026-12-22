@@ -92,6 +92,9 @@ interface MemoDao {
     @Insert
     suspend fun insertFts(entity: MemoFtsEntity)
 
+    @Insert
+    suspend fun insertFtsAll(entities: List<MemoFtsEntity>)
+
     @Query("DELETE FROM memos_fts WHERE accountKey = :accountKey AND name = :name")
     suspend fun deleteFtsByName(accountKey: String, name: String)
 
@@ -113,11 +116,32 @@ interface MemoDao {
 
     @Transaction
     suspend fun upsertAll(memos: List<MemoEntity>) {
-        for (memo in memos) {
-            deleteFtsByName(memo.accountKey, memo.name)
-            upsertRaw(memo)
-            insertFts(memo.toFtsEntity())
+        if (memos.isEmpty()) return
+        for ((accountKey, group) in memos.groupBy { it.accountKey }) {
+            group.chunked(FTS_BATCH_SIZE).forEach { batch ->
+                deleteFtsByNames(accountKey, batch.map { it.name })
+            }
         }
+        upsertAllRaw(memos)
+        insertFtsAll(memos.map { it.toFtsEntity() })
+    }
+
+    /**
+     * Full-sync write path: FTS rows for changed existing notes are deleted in batches instead
+     * of one unindexed scan per note, then only changed rows and their FTS entries are written.
+     */
+    @Transaction
+    suspend fun upsertSyncChanges(
+        accountKey: String,
+        changed: List<MemoEntity>,
+        changedExistingNames: List<String>,
+    ) {
+        changedExistingNames.chunked(FTS_BATCH_SIZE).forEach { batch ->
+            deleteFtsByNames(accountKey, batch)
+        }
+        if (changed.isEmpty()) return
+        upsertAllRaw(changed)
+        insertFtsAll(changed.map { it.toFtsEntity() })
     }
 
     @Query("DELETE FROM memos WHERE accountKey = :accountKey AND name = :name")
@@ -165,6 +189,8 @@ interface MemoDao {
     @Query("DELETE FROM sync_metadata")
     suspend fun deleteAllSyncMetadata()
 }
+
+private const val FTS_BATCH_SIZE = 400
 
 internal fun MemoEntity.toFtsEntity(): MemoFtsEntity = MemoFtsEntity(
     accountKey = accountKey,

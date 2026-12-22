@@ -276,6 +276,13 @@ class ReMemosMigrationTest {
                     "'https://memos.example.com|users/1','memos/v3','users/1','v3','NORMAL'," +
                     "'上海交通大学 task 任务清单 - [ ] 待办','PRIVATE',0,'[\"工作/项目\"]','[]',1,1,1,'SYNCED')",
             )
+            db.execSQL(
+                "INSERT INTO `memos` (`accountKey`,`name`,`creator`,`uid`,`state`,`content`," +
+                    "`visibility`,`pinned`,`tagsJson`,`attachmentsJson`,`createTimeEpochMs`," +
+                    "`updateTimeEpochMs`,`displayTimeEpochMs`,`syncStatus`) VALUES(" +
+                    "'https://memos.example.com|users/1','memos/v3-literal','users/1','v3-literal','NORMAL'," +
+                    "'bracket [ ] in prose only','PRIVATE',0,'[]','[]',2,2,2,'SYNCED')",
+            )
             db.version = 3
         } finally {
             db.close()
@@ -300,6 +307,21 @@ class ReMemosMigrationTest {
         assertNotNull(legacy)
         assertEquals("上海交通大学 task 任务清单 - [ ] 待办", legacy?.content)
         assertEquals(true, legacy?.hasUncheckedTasks)
+        // Migration backfill is deliberately broad; sync comparison must correct it next pull.
+        val literal = store.getMemo(accountKey, "memos/v3-literal")
+        assertEquals("bracket [ ] in prose only", literal?.content)
+        assertEquals(true, literal?.hasUncheckedTasks)
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = listOf(
+                legacy!!.copy(hasUncheckedTasks = true),
+                literal!!.copy(hasUncheckedTasks = false),
+            ),
+            archived = emptyList(),
+            syncedAtEpochMs = 2L,
+        )
+        assertEquals(false, store.getMemo(accountKey, "memos/v3-literal")?.hasUncheckedTasks)
+        assertEquals(true, store.getMemo(accountKey, "memos/v3")?.hasUncheckedTasks)
 
         // Backfilled rows are searchable through the trigram index and short-word LIKE fallback.
         assertEquals(listOf("memos/v3"), store.searchMemos(accountKey, "交通").map { it.name })

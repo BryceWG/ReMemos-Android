@@ -83,15 +83,24 @@ class MemoBatchServiceTest {
         val serverFail = memo("memos/d", "will fail #旧")
         val store = MutationTestStore(listOf(success, skipped, nonOwner, serverFail))
         val client = client { request ->
-            assertEquals(HttpMethod.Patch, request.method)
             val path = request.url.encodedPath
-            when (path) {
-                "/api/memos/a" -> json(
-                    memoJson("memos/a", "first #旧\n#新标签", "2026-12-22T10:01:00Z"),
-                )
-                "/api/memos/d" -> json("""{"message":"boom"}""", HttpStatusCode.InternalServerError)
-                "/api/memos/c" -> error("non-owner must not call server")
-                else -> error("unexpected $path")
+            when (request.method) {
+                HttpMethod.Get -> when (path) {
+                    "/api/memos/a" -> json(memoJson("memos/a", "first #旧", "2026-12-22T10:00:00Z"))
+                    "/api/memos/b" -> json(memoJson("memos/b", "already #新标签", "2026-12-22T10:00:00Z"))
+                    "/api/memos/d" -> json(memoJson("memos/d", "will fail #旧", "2026-12-22T10:00:00Z"))
+                    "/api/memos/c" -> error("non-owner must not call server")
+                    else -> error("unexpected $path")
+                }
+                HttpMethod.Patch -> when (path) {
+                    "/api/memos/a" -> json(
+                        memoJson("memos/a", "first #旧\n#新标签", "2026-12-22T10:01:00Z"),
+                    )
+                    "/api/memos/d" -> json("""{"message":"boom"}""", HttpStatusCode.InternalServerError)
+                    "/api/memos/c" -> error("non-owner must not call server")
+                    else -> error("unexpected $path")
+                }
+                else -> error("unexpected ${request.method}")
             }
         }
         val done = CompletableDeferred<BatchOperationSummary>()
@@ -129,6 +138,7 @@ class MemoBatchServiceTest {
         val store = MutationTestStore(targets)
         val active = AtomicInteger(0)
         val maxActive = AtomicInteger(0)
+        val progressValues = mutableListOf<Int>()
         val client = client { request ->
             val now = active.incrementAndGet()
             maxActive.updateAndGet { maxOf(it, now) }
@@ -149,7 +159,10 @@ class MemoBatchServiceTest {
             targets = targets,
             visibility = "PUBLIC",
             client = client,
-            onProgress = { _, _ -> },
+            onProgress = { doneCount, total ->
+                assertEquals(12, total)
+                progressValues += doneCount
+            },
             onDone = { done.complete(it) },
         )
         assertNotNull(job)
@@ -158,5 +171,111 @@ class MemoBatchServiceTest {
         assertEquals(0, summary.failed)
         assertEquals(MemoBatchService.CONCURRENCY, 5)
         assertTrue("maxActive=${maxActive.get()}", maxActive.get() in 2..5)
+        assertEquals((1..12).toList(), progressValues)
+    }
+
+
+    private fun HttpRequestData.bodyText(): String =
+        (body as? io.ktor.http.content.TextContent)?.text ?: ""
+
+    @Test
+    fun batchTagEditUsesLatestServerContentAndSkipsWhenAlreadyApplied() = runBlocking {
+        val localA = memo("memos/a", "local old #旧")
+        val localB = memo("memos/b", "local b #新标签")
+        val store = MutationTestStore(listOf(localA, localB))
+        val requests = mutableListOf<HttpRequestData>()
+        val engine = MockEngine { request ->
+            requests += request
+            val path = request.url.encodedPath
+            when (request.method) {
+                HttpMethod.Get -> when (path) {
+                    "/api/memos/a" -> json(memoJson("memos/a", "remote newer #旧", "2026-12-22T10:05:00Z"))
+                    "/api/memos/b" -> json(memoJson("memos/b", "remote newer #新标签", "2026-12-22T10:06:00Z"))
+                    else -> error("unexpected GET $path")
+                }
+                HttpMethod.Patch -> {
+                    assertEquals("/api/memos/a", path)
+                    json(memoJson("memos/a", "remote newer #旧\n#新标签", "2026-12-22T10:07:00Z"))
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val client = MemosApiClient(
+            serverUrl = "https://memos.example.com",
+            token = "token",
+            httpClient = HttpClient(engine) {
+                expectSuccess = false
+                followRedirects = false
+                install(HttpTimeout) { requestTimeoutMillis = 5_000 }
+            },
+        )
+        val done = CompletableDeferred<BatchOperationSummary>()
+        val service = MemoBatchService(MemoWriteCoordinator(store))
+        val job = service.submitAddTags(
+            accountKey = accountKey,
+            currentUserResource = "users/1",
+            targets = listOf(localA, localB),
+            rawTags = "新标签",
+            client = client,
+            onProgress = { _, _ -> },
+            onDone = { done.complete(it) },
+        )
+        assertNotNull(job)
+        val summary = withTimeout(5_000) { done.await() }
+        assertEquals(2, summary.total)
+        assertEquals(1, summary.succeeded)
+        assertEquals(1, summary.skipped)
+        assertEquals(0, summary.failed)
+        assertEquals(1, requests.count { it.method == HttpMethod.Patch })
+        val patch = requests.single { it.method == HttpMethod.Patch }.bodyText()
+        assertTrue("patch body=$patch", patch.contains("remote newer #旧"))
+        assertTrue("patch body=$patch", patch.contains("#新标签"))
+        val updatedA = store.getMemo(accountKey, "memos/a")?.content.orEmpty()
+        assertTrue(updatedA.contains("remote newer #旧"))
+        assertTrue(updatedA.contains("#新标签"))
+        // Server already had the tag: skip without PATCH but refresh local cache content.
+        assertEquals("remote newer #新标签", store.getMemo(accountKey, "memos/b")?.content)
+    }
+
+    @Test
+    fun batchTagEditGetFailureFailsItemWithoutPatch() = runBlocking {
+        val local = memo("memos/a", "keep local #旧")
+        val store = MutationTestStore(listOf(local))
+        val requests = mutableListOf<HttpRequestData>()
+        val engine = MockEngine { request ->
+            requests += request
+            when (request.method) {
+                HttpMethod.Get -> json("""{"message":"boom"}""", HttpStatusCode.InternalServerError)
+                HttpMethod.Patch -> error("GET failure must not issue PATCH")
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val client = MemosApiClient(
+            serverUrl = "https://memos.example.com",
+            token = "token",
+            httpClient = HttpClient(engine) {
+                expectSuccess = false
+                followRedirects = false
+                install(HttpTimeout) { requestTimeoutMillis = 5_000 }
+            },
+        )
+        val done = CompletableDeferred<BatchOperationSummary>()
+        val service = MemoBatchService(MemoWriteCoordinator(store))
+        val job = service.submitAddTags(
+            accountKey = accountKey,
+            currentUserResource = "users/1",
+            targets = listOf(local),
+            rawTags = "新标签",
+            client = client,
+            onProgress = { _, _ -> },
+            onDone = { done.complete(it) },
+        )
+        assertNotNull(job)
+        val summary = withTimeout(5_000) { done.await() }
+        assertEquals(1, summary.failed)
+        assertEquals(setOf("memos/a"), summary.failedNames)
+        assertEquals(1, requests.size)
+        assertEquals(HttpMethod.Get, requests.single().method)
+        assertEquals("keep local #旧", store.getMemo(accountKey, "memos/a")?.content)
     }
 }

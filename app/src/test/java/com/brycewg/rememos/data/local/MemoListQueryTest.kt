@@ -5,6 +5,7 @@ import com.brycewg.rememos.domain.model.MemoSortField
 import com.brycewg.rememos.domain.model.MemoViewPreset
 import com.brycewg.rememos.domain.model.localDateKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 
@@ -111,5 +112,25 @@ class MemoListQueryTest {
             filterAndSortMemos(items, MemoListFilter(date = date), MemoSortField.CREATE_TIME, true)
                 .map { it.name },
         )
+    }
+
+    @Test
+    fun tagFilterSqlIsCaseSensitiveLiteralAndEscapesNothingAsWildcard() {
+        val query = buildMemoPageQuery(
+            accountKey = accountKey,
+            filter = MemoListFilter(tag = "Work"),
+            sortField = MemoSortField.CREATE_TIME,
+            descending = true,
+            limit = 30,
+            offset = 0,
+        )
+        assertTrue(query.sql.contains("instr(m.tagsJson, ?)"))
+        assertTrue(!query.sql.contains("LIKE"))
+        assertTrue(query.args.contains("\"Work\""))
+        assertTrue(query.args.contains("\"Work/"))
+        val percent = buildMemoCountQuery(accountKey, MemoListFilter(tag = "a%b"))
+        assertTrue(percent.args.contains("\"a%b\""))
+        val underscore = buildMemoCountQuery(accountKey, MemoListFilter(tag = "a_b"))
+        assertTrue(underscore.args.contains("\"a_b\""))
     }
 }

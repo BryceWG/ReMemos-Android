@@ -5,6 +5,7 @@ import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.local.RoomMemoLocalStore
 import com.brycewg.rememos.data.mapper.withUpdatedContent
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
+import com.brycewg.rememos.data.remote.memos.MemosResult
 import com.brycewg.rememos.data.remote.memos.MemosState
 import com.brycewg.rememos.data.remote.memos.MemosVisibility
 import com.brycewg.rememos.data.remote.memos.UpdateMemoRequest
@@ -86,9 +87,17 @@ class MemoBatchService(
             onProgress = onProgress,
             onDone = onDone,
         ) { _, before ->
-            val (newContent, changed) = addTagsToContent(before.content, tags)
-            if (!changed) return@submit skipped(before.name)
-            applyContentPatch(before, newContent, "批量添加标签", currentUserResource, client)
+            if (!isOwnedByUser(before.creator, currentUserResource)) {
+                return@submit failed(before.name, "没有权限修改这条笔记")
+            }
+            val (latest, error) = fetchLatestForTagEdit(before, currentUserResource, client)
+            if (latest == null) return@submit error ?: failed(before.name, "获取最新笔记失败，请重试")
+            val (newContent, changed) = addTagsToContent(latest.content, tags)
+            if (!changed) {
+                finalize(latest)
+                return@submit skipped(before.name)
+            }
+            applyContentPatch(latest, newContent, "批量添加标签", currentUserResource, client)
         }
     }
 
@@ -109,9 +118,17 @@ class MemoBatchService(
         onProgress = onProgress,
         onDone = onDone,
     ) { _, before ->
-        val (newContent, changed) = removeTagFromContent(before.content, rawTag, includeChildren)
-        if (!changed) return@submit skipped(before.name)
-        applyContentPatch(before, newContent, "批量移除标签", currentUserResource, client)
+        if (!isOwnedByUser(before.creator, currentUserResource)) {
+            return@submit failed(before.name, "没有权限修改这条笔记")
+        }
+        val (latest, error) = fetchLatestForTagEdit(before, currentUserResource, client)
+        if (latest == null) return@submit error ?: failed(before.name, "获取最新笔记失败，请重试")
+        val (newContent, changed) = removeTagFromContent(latest.content, rawTag, includeChildren)
+        if (!changed) {
+            finalize(latest)
+            return@submit skipped(before.name)
+        }
+        applyContentPatch(latest, newContent, "批量移除标签", currentUserResource, client)
     }
 
     fun submitReplaceTag(
@@ -132,14 +149,22 @@ class MemoBatchService(
         onProgress = onProgress,
         onDone = onDone,
     ) { _, before ->
+        if (!isOwnedByUser(before.creator, currentUserResource)) {
+            return@submit failed(before.name, "没有权限修改这条笔记")
+        }
+        val (latest, error) = fetchLatestForTagEdit(before, currentUserResource, client)
+        if (latest == null) return@submit error ?: failed(before.name, "获取最新笔记失败，请重试")
         val (newContent, changed) = replaceTagInContent(
-            before.content,
+            latest.content,
             rawOldTag,
             rawNewTag,
             includeChildren,
         )
-        if (!changed) return@submit skipped(before.name)
-        applyContentPatch(before, newContent, "批量替换标签", currentUserResource, client)
+        if (!changed) {
+            finalize(latest)
+            return@submit skipped(before.name)
+        }
+        applyContentPatch(latest, newContent, "批量替换标签", currentUserResource, client)
     }
 
     fun submitSetVisibility(
@@ -273,6 +298,46 @@ class MemoBatchService(
         }
     }
 
+    /**
+     * Tag transforms operate on the latest server content fetched inside the per-memo lock so a
+     * newer edit from another device is preserved; a failed GET fails the item without PATCHing.
+     */
+    private suspend fun MemoWriteHandle.fetchLatestForTagEdit(
+        before: MemoEntity,
+        currentUserResource: String,
+        client: MemosApiClient,
+    ): Pair<MemoEntity?, BatchItemOutcome?> {
+        val result = try {
+            client.getMemo(before.name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        if (result !is MemosResult.Success) {
+            val message = when (result) {
+                is MemosResult.Unauthorized -> if (result.statusCode == 403) {
+                    "没有权限修改这条笔记"
+                } else {
+                    "登录已失效，无法操作"
+                }
+                is MemosResult.Timeout -> "获取最新笔记超时，请重试"
+                is MemosResult.NetworkUnavailable -> "网络不可用，无法获取最新笔记"
+                else -> "获取最新笔记失败，请重试"
+            }
+            return null to failed(before.name, message)
+        }
+        val latest = result.value.toServerEntity(
+            accountKey = before.accountKey,
+            fallbackCreator = before.creator,
+            fallbackState = before.state,
+        )
+        if (!isOwnedByUser(latest.creator, currentUserResource)) {
+            return null to failed(before.name, "没有权限修改这条笔记")
+        }
+        return latest to null
+    }
+
     private suspend fun MemoWriteHandle.applyContentPatch(
         before: MemoEntity,
         newContent: String,
@@ -350,6 +415,8 @@ class MemoBatchService(
                 )
             },
         ) {
+            val progressLock = Any()
+            var reportedDone = 0
             val outcomes = coroutineScope {
                 val semaphore = Semaphore(CONCURRENCY)
                 targets.map { target ->
@@ -370,7 +437,13 @@ class MemoBatchService(
                             } catch (_: Throwable) {
                                 failed(target.name, "操作失败，请重试")
                             }
-                            onProgress(done.incrementAndGet(), total)
+                            val doneCount = done.incrementAndGet()
+                            synchronized(progressLock) {
+                                if (doneCount > reportedDone) {
+                                    reportedDone = doneCount
+                                    onProgress(reportedDone, total)
+                                }
+                            }
                             outcome
                         }
                     }

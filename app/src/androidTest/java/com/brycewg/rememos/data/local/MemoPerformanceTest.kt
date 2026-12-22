@@ -156,10 +156,46 @@ class MemoPerformanceTest {
         assertEquals(200, taskCount)
         assertEquals(666, tagFilterCount)
 
+        val noChangeStart = System.nanoTime()
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = memos,
+            archived = emptyList(),
+            syncedAtEpochMs = 2L,
+        )
+        val noChangeResyncMs = (System.nanoTime() - noChangeStart) / 1_000_000
+        assertEquals(count, store.searchMemos(accountKey, "交通大学的图书馆").size)
+
+        val changed = memos.mapIndexed { index, memo ->
+            if (index < 20) {
+                memo.copy(
+                    content = memo.content + " 新增同步改动$index",
+                    updateTimeEpochMs = memo.updateTimeEpochMs + 10_000L,
+                    displayTimeEpochMs = memo.displayTimeEpochMs + 10_000L,
+                )
+            } else {
+                memo
+            }
+        }
+        val changedStart = System.nanoTime()
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = changed,
+            archived = emptyList(),
+            syncedAtEpochMs = 3L,
+        )
+        val changedResyncMs = (System.nanoTime() - changedStart) / 1_000_000
+        val changedSearch = store.searchMemos(accountKey, "新增同步改动")
+        assertEquals(20, changedSearch.size)
+        assertTrue(changedSearch.all { it.content.contains("新增同步改动") })
+
         val summary = "notes=$count insertFtsMs=$insertMs ftsSearchMs=$ftsMs " +
             "shortLikeMs=$shortMs tagSearchMs=$tagMs countMs=$countMs twoPagesMs=$twoPagesMs " +
-            "filterCountsMs=$filterMs"
+            "filterCountsMs=$filterMs noChangeResyncMs=$noChangeResyncMs " +
+            "twentyChangesResyncMs=$changedResyncMs"
         Log.i(TAG, summary)
+        assertTrue(summary, noChangeResyncMs in 0..5_000)
+        assertTrue(summary, changedResyncMs in 0..5_000)
         assertTrue(summary, insertMs in 0..30_000)
         assertTrue(summary, ftsMs in 0..5_000)
         assertTrue(summary, shortMs in 0..5_000)
