@@ -1,17 +1,23 @@
 package com.brycewg.rememos.data.repository
 
+import com.brycewg.rememos.data.local.prefs.AccountReadResult
 import com.brycewg.rememos.data.local.prefs.AppPreferences
-import com.brycewg.rememos.data.local.prefs.SecureVault
+import com.brycewg.rememos.data.local.prefs.PatLoadResult
+import com.brycewg.rememos.data.local.prefs.PatVault
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.remote.memos.MemosResult
 import com.brycewg.rememos.data.remote.memos.normalizeServerUrl
 import com.brycewg.rememos.domain.model.AccountInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 sealed interface AuthState {
     data object Loading : AuthState
@@ -21,7 +27,11 @@ sealed interface AuthState {
 
 sealed interface LoginResult {
     data class Success(val account: AccountInfo) : LoginResult
-    data class Failure(val kind: LoginFailureKind, val statusCode: Int? = null) : LoginResult
+    data class Failure(
+        val kind: LoginFailureKind,
+        val statusCode: Int? = null,
+        val redirectTarget: String? = null,
+    ) : LoginResult
 }
 
 enum class LoginFailureKind {
@@ -33,11 +43,17 @@ enum class LoginFailureKind {
     ServerError,
     InvalidResponse,
     StorageError,
+    CrossOriginRedirect,
+}
+
+sealed interface LogoutResult {
+    data object Success : LogoutResult
+    data object StorageError : LogoutResult
 }
 
 class AccountRepository(
     private val preferences: AppPreferences,
-    private val secureVault: SecureVault,
+    private val secureVault: PatVault,
     private val clientFactory: (serverUrl: String, token: String) -> MemosApiClient =
         { serverUrl, token -> MemosApiClient(serverUrl, token) },
 ) {
@@ -46,36 +62,68 @@ class AccountRepository(
 
     private val mutex = Mutex()
     private var apiClient: MemosApiClient? = null
+    private var restoreCompleted = false
 
-    /** Restores the persisted session. An unreadable or undecryptable PAT logs the user out. */
+    /**
+     * Restores the persisted session once per process. Activity recreation reuses the already
+     * restored in-memory state. Missing or definitely-corrupt credentials are cleared, while
+     * transient storage/Keystore failures keep the stored data untouched so a later call can retry.
+     */
     suspend fun restore() = mutex.withLock {
+        if (restoreCompleted) return@withLock
         _authState.value = AuthState.Loading
-        val account = try {
-            preferences.readAccount()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
+
+        val account = when (val accountResult = preferences.readAccount()) {
+            is AccountReadResult.Unavailable -> {
+                // Temporary read failure: never delete credentials; leave restoreCompleted false.
+                _authState.value = AuthState.LoggedOut
+                return@withLock
+            }
+            AccountReadResult.Missing -> {
+                clearStoredSessionLocked()
+                restoreCompleted = true
+                _authState.value = AuthState.LoggedOut
+                return@withLock
+            }
+            is AccountReadResult.Found -> accountResult.account
         }
-        if (account == null || account.serverUrl.isBlank() || account.username.isBlank()) {
-            clearStoredSessionLocked(clearAccountMeta = account != null)
+        if (account.serverUrl.isBlank() || account.username.isBlank()) {
+            clearStoredSessionLocked()
+            restoreCompleted = true
             _authState.value = AuthState.LoggedOut
             return@withLock
         }
-        val pat = secureVault.loadPat()
-        if (pat.isNullOrBlank()) {
-            clearStoredSessionLocked(clearAccountMeta = true)
-            _authState.value = AuthState.LoggedOut
-            return@withLock
+
+        when (val pat = secureVault.loadPat()) {
+            is PatLoadResult.Available -> {
+                val token = pat.token.trim()
+                if (token.isBlank()) {
+                    clearStoredSessionLocked()
+                    restoreCompleted = true
+                    _authState.value = AuthState.LoggedOut
+                    return@withLock
+                }
+                closeClientLocked()
+                apiClient = clientFactory(account.serverUrl, token)
+                restoreCompleted = true
+                _authState.value = AuthState.LoggedIn(account)
+            }
+            PatLoadResult.Missing, PatLoadResult.Corrupt -> {
+                clearStoredSessionLocked()
+                restoreCompleted = true
+                _authState.value = AuthState.LoggedOut
+            }
+            is PatLoadResult.Unavailable -> {
+                // Temporary Keystore/DataStore failure: keep stored session intact for retry.
+                _authState.value = AuthState.LoggedOut
+            }
         }
-        closeClientLocked()
-        apiClient = clientFactory(account.serverUrl, pat)
-        _authState.value = AuthState.LoggedIn(account)
     }
 
     /**
-     * Validates the PAT with `GET /api/auth/me`. The token is only persisted after the server
-     * confirms the identity; failed attempts never touch DataStore or the vault.
+     * Validates the PAT with `GET /api/auth/me`. The token and account metadata are committed in
+     * one atomic DataStore edit only after the server confirms the identity. Once the commit
+     * starts it runs under [NonCancellable] so cancellation cannot leave partial credentials.
      */
     suspend fun login(rawServerUrl: String, rawToken: String): LoginResult {
         val token = rawToken.trim()
@@ -86,79 +134,82 @@ class AccountRepository(
             ?: return LoginResult.Failure(LoginFailureKind.InvalidServerUrl)
 
         val client = clientFactory(normalized, token)
-        val result = try {
-            client.getCurrentUser()
-        } catch (e: CancellationException) {
-            client.close()
-            throw e
-        } catch (_: Exception) {
-            client.close()
-            return LoginResult.Failure(LoginFailureKind.NetworkUnavailable)
-        }
-        if (result !is MemosResult.Success) {
-            client.close()
-            return LoginResult.Failure(result.toFailureKind(), result.statusCodeOrNull())
-        }
-
-        val user = result.value
-        val username = user.username.ifBlank { user.name }
-        val account = AccountInfo(
-            serverUrl = normalized,
-            username = username,
-            displayName = user.displayName,
-        )
-        return mutex.withLock {
-            val savedToken = secureVault.savePat(token)
-            if (!savedToken) {
-                client.close()
-                return@withLock LoginResult.Failure(LoginFailureKind.StorageError)
-            }
-            val savedAccount = try {
-                preferences.saveAccount(account)
-                true
+        var handedOff = false
+        try {
+            val result = try {
+                client.getCurrentUser()
             } catch (e: CancellationException) {
-                secureVault.clearPat()
-                client.close()
                 throw e
             } catch (_: Exception) {
-                false
+                return LoginResult.Failure(LoginFailureKind.NetworkUnavailable)
             }
-            if (!savedAccount) {
-                secureVault.clearPat()
-                client.close()
-                return@withLock LoginResult.Failure(LoginFailureKind.StorageError)
+            if (result !is MemosResult.Success) {
+                return result.toLoginFailure()
             }
-            closeClientLocked()
-            apiClient = client
-            _authState.value = AuthState.LoggedIn(account)
-            LoginResult.Success(account)
+
+            val user = result.value
+            val username = user.username.ifBlank { user.name }
+            if (username.isBlank()) {
+                return LoginResult.Failure(LoginFailureKind.InvalidResponse)
+            }
+            val account = AccountInfo(
+                serverUrl = normalized,
+                username = username,
+                displayName = user.displayName,
+                name = user.name,
+            )
+            val encryptedPat = secureVault.encryptPat(token)
+                ?: return LoginResult.Failure(LoginFailureKind.StorageError)
+
+            return mutex.withLock {
+                currentCoroutineContext().ensureActive()
+                try {
+                    withContext(NonCancellable) {
+                        preferences.saveSession(account, encryptedPat)
+                        closeClientLocked()
+                        apiClient = client
+                        restoreCompleted = true
+                        _authState.value = AuthState.LoggedIn(account)
+                        handedOff = true
+                    }
+                    LoginResult.Success(account)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    LoginResult.Failure(LoginFailureKind.StorageError)
+                }
+            }
+        } finally {
+            if (!handedOff) client.close()
         }
     }
 
-    suspend fun logout() = mutex.withLock {
-        closeClientLocked()
-        clearStoredSessionLocked(clearAccountMeta = true)
-        _authState.value = AuthState.LoggedOut
+    suspend fun logout(): LogoutResult = mutex.withLock {
+        try {
+            withContext(NonCancellable) {
+                preferences.clearSession()
+                closeClientLocked()
+                restoreCompleted = true
+                _authState.value = AuthState.LoggedOut
+            }
+            LogoutResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Clearing failed: keep the in-memory session and client so the user can retry.
+            LogoutResult.StorageError
+        }
     }
 
     fun currentClient(): MemosApiClient? = apiClient
 
-    private suspend fun clearStoredSessionLocked(clearAccountMeta: Boolean) {
+    private suspend fun clearStoredSessionLocked() {
         try {
-            secureVault.clearPat()
+            withContext(NonCancellable) { preferences.clearSession() }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Ignore storage errors during logout; in-memory state still logs the user out.
-        }
-        if (clearAccountMeta) {
-            try {
-                preferences.clearAccount()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Ignore; next restore validates the missing/invalid token anyway.
-            }
+            // Invalid session remains unusable; the next restore retries cleanup.
         }
     }
 
@@ -167,20 +218,25 @@ class AccountRepository(
         apiClient = null
     }
 
-    private fun MemosResult<*>.statusCodeOrNull(): Int? = when (this) {
-        is MemosResult.Unauthorized -> statusCode
-        is MemosResult.ServerError -> statusCode
-        else -> null
-    }
-
-    private fun MemosResult<*>.toFailureKind(): LoginFailureKind = when (this) {
-        is MemosResult.Unauthorized -> LoginFailureKind.Unauthorized
-        is MemosResult.NetworkUnavailable -> LoginFailureKind.NetworkUnavailable
-        is MemosResult.Timeout -> LoginFailureKind.Timeout
-        is MemosResult.ServerError -> LoginFailureKind.ServerError
-        is MemosResult.InvalidResponse -> LoginFailureKind.InvalidResponse
-        is MemosResult.InvalidServerUrl -> LoginFailureKind.InvalidServerUrl
-        is MemosResult.InvalidRequest -> LoginFailureKind.InvalidInput
-        is MemosResult.Success -> LoginFailureKind.InvalidResponse
+    private fun MemosResult<*>.toLoginFailure(): LoginResult.Failure = when (this) {
+        is MemosResult.Unauthorized -> LoginResult.Failure(
+            kind = LoginFailureKind.Unauthorized,
+            statusCode = statusCode,
+        )
+        is MemosResult.NetworkUnavailable -> LoginResult.Failure(LoginFailureKind.NetworkUnavailable)
+        is MemosResult.Timeout -> LoginResult.Failure(LoginFailureKind.Timeout)
+        is MemosResult.ServerError -> LoginResult.Failure(
+            kind = LoginFailureKind.ServerError,
+            statusCode = statusCode,
+        )
+        is MemosResult.InvalidResponse -> LoginResult.Failure(LoginFailureKind.InvalidResponse)
+        is MemosResult.InvalidServerUrl -> LoginResult.Failure(LoginFailureKind.InvalidServerUrl)
+        is MemosResult.InvalidRequest -> LoginResult.Failure(LoginFailureKind.InvalidInput)
+        is MemosResult.CrossOriginRedirect -> LoginResult.Failure(
+            kind = LoginFailureKind.CrossOriginRedirect,
+            redirectTarget = targetOrigin,
+        )
+        is MemosResult.PayloadTooLarge -> LoginResult.Failure(LoginFailureKind.InvalidResponse)
+        is MemosResult.Success -> LoginResult.Failure(LoginFailureKind.InvalidResponse)
     }
 }

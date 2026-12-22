@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.brycewg.rememos.domain.model.AccountInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,7 +17,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -31,6 +32,7 @@ class SecureVaultTest {
     private lateinit var scope: CoroutineScope
     private lateinit var file: File
     private lateinit var dataStore: DataStore<Preferences>
+    private lateinit var preferences: AppPreferences
     private lateinit var vault: SecureVault
 
     @Before
@@ -42,6 +44,7 @@ class SecureVaultTest {
             scope = scope,
             produceFile = { file },
         )
+        preferences = AppPreferences(dataStore)
         vault = SecureVault(dataStore)
     }
 
@@ -52,33 +55,57 @@ class SecureVaultTest {
     }
 
     @Test
-    fun savesLoadsAndClearsPatWithoutPlaintextOnDisk() = runBlocking {
+    fun savesLoadsAndClearsEncryptedSessionWithoutPlaintextOnDisk() = runBlocking {
         val token = "memos_pat_vault_test_token"
-        assertTrue(vault.savePat(token))
-        assertTrue(vault.hasStoredCiphertext())
-        assertEquals(token, vault.loadPat())
+        val account = AccountInfo(
+            serverUrl = "https://memos.example.com",
+            username = "alice",
+            displayName = "Alice",
+            name = "users/1",
+        )
+        val encrypted = vault.encryptPat(token)
+        assertNotNull(encrypted)
+        preferences.saveSession(account, encrypted!!)
+
+        val loaded = vault.loadPat()
+        assertTrue(loaded is PatLoadResult.Available)
+        assertEquals(token, (loaded as PatLoadResult.Available).token)
+
+        val read = preferences.readAccount()
+        assertTrue(read is AccountReadResult.Found)
+        assertEquals(account, (read as AccountReadResult.Found).account)
 
         val raw = file.readBytes().toString(Charsets.ISO_8859_1)
         assertFalse(raw.contains(token))
         assertTrue(raw.contains(SecureVault.PAT_CIPHERTEXT_KEY_NAME))
+        assertTrue(raw.contains(AppPreferences.KEY_USER_NAME_NAME))
 
-        vault.clearPat()
-        assertFalse(vault.hasStoredCiphertext())
-        assertNull(vault.loadPat())
+        preferences.clearSession()
+        assertEquals(PatLoadResult.Missing, vault.loadPat())
+        assertEquals(AccountReadResult.Missing, preferences.readAccount())
     }
 
     @Test
-    fun corruptCiphertextIsTreatedAsLoggedOutWithoutCrashing() = runBlocking {
+    fun distinguishesMissingFromCorruptCiphertext() = runBlocking {
+        assertEquals(PatLoadResult.Missing, vault.loadPat())
+
         val key = stringPreferencesKey(SecureVault.PAT_CIPHERTEXT_KEY_NAME)
         dataStore.edit { prefs -> prefs[key] = "not-valid-base64!!!" }
-        assertNull(vault.loadPat())
+        assertEquals(PatLoadResult.Corrupt, vault.loadPat())
 
         dataStore.edit { prefs ->
             prefs[key] = Base64.getEncoder().encodeToString(ByteArray(64) { 7 })
         }
-        assertNull(vault.loadPat())
+        assertEquals(PatLoadResult.Corrupt, vault.loadPat())
 
-        assertTrue(vault.savePat("memos_pat_after_corruption"))
-        assertEquals("memos_pat_after_corruption", vault.loadPat())
+        val encrypted = vault.encryptPat("memos_pat_after_corruption")
+        assertNotNull(encrypted)
+        preferences.saveSession(
+            AccountInfo("https://memos.example.com", "alice", "Alice", "users/1"),
+            encrypted!!,
+        )
+        val loaded = vault.loadPat()
+        assertTrue(loaded is PatLoadResult.Available)
+        assertEquals("memos_pat_after_corruption", (loaded as PatLoadResult.Available).token)
     }
 }
