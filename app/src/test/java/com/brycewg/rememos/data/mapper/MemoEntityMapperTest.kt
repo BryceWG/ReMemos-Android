@@ -36,6 +36,7 @@ class MemoEntityMapperTest {
         val dto = MemoDto(
             name = "memos/abc",
             state = "normal",
+            creator = "users/1",
             createTime = "2026-12-22T10:00:00.500+08:00",
             updateTime = "2026-12-22T10:01:00Z",
             displayTime = "",
@@ -52,6 +53,7 @@ class MemoEntityMapperTest {
 
         assertEquals("https://memos.example.com|users/1", entity.accountKey)
         assertEquals("memos/abc", entity.name)
+        assertEquals("users/1", entity.creator)
         assertEquals("abc", entity.uid)
         assertEquals("NORMAL", entity.state)
         assertEquals("PROTECTED", entity.visibility)

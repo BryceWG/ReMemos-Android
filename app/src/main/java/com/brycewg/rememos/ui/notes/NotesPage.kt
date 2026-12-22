@@ -332,8 +332,9 @@ fun memoMetaLine(memo: MemoUiModel): String {
     val parts = buildList {
         if (memo.displayTimeEpochMs > 0) add(formatMemoTime(memo.displayTimeEpochMs))
         add(visibilityLabel(memo.visibility))
-        if (memo.pinned) add(stringResource(R.string.notes_pinned))
-        add(stringResource(R.string.notes_attachment_count, memo.attachmentCount))
+        if (memo.attachmentCount > 0) {
+            add(stringResource(R.string.notes_attachment_count, memo.attachmentCount))
+        }
     }
     return parts.joinToString(" · ")
 }

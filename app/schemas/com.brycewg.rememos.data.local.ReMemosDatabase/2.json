@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 2,
-    "identityHash": "335b1e549aadb63d49b661b145535331",
+    "identityHash": "247405f76697371b876dbec71715a8b7",
     "entities": [
       {
         "tableName": "memos",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `name` TEXT NOT NULL, `uid` TEXT NOT NULL, `state` TEXT NOT NULL, `content` TEXT NOT NULL, `visibility` TEXT NOT NULL, `pinned` INTEGER NOT NULL, `tagsJson` TEXT NOT NULL, `attachmentsJson` TEXT NOT NULL, `createTimeEpochMs` INTEGER NOT NULL, `updateTimeEpochMs` INTEGER NOT NULL, `displayTimeEpochMs` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`accountKey`, `name`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `name` TEXT NOT NULL, `creator` TEXT NOT NULL, `uid` TEXT NOT NULL, `state` TEXT NOT NULL, `content` TEXT NOT NULL, `visibility` TEXT NOT NULL, `pinned` INTEGER NOT NULL, `tagsJson` TEXT NOT NULL, `attachmentsJson` TEXT NOT NULL, `createTimeEpochMs` INTEGER NOT NULL, `updateTimeEpochMs` INTEGER NOT NULL, `displayTimeEpochMs` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`accountKey`, `name`))",
         "fields": [
           {
             "fieldPath": "accountKey",
@@ -17,6 +17,12 @@
           {
             "fieldPath": "name",
             "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "creator",
+            "columnName": "creator",
             "affinity": "TEXT",
             "notNull": true
           },
@@ -207,7 +213,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '335b1e549aadb63d49b661b145535331')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '247405f76697371b876dbec71715a8b7')"
     ]
   }
 }

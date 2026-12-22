@@ -60,6 +60,7 @@ class ReMemosDatabaseTest {
     ) = MemoEntity(
         accountKey = accountKey,
         name = name,
+        creator = "users/1",
         uid = name.removePrefix("memos/"),
         state = state,
         content = content,
@@ -238,5 +239,18 @@ class ReMemosDatabaseTest {
             listOf("memos/a", "memos/b"),
             store.observeTimeline(accountKey, 20).first().map { it.name }.sorted(),
         )
+    }
+
+    @Test
+    fun applyFullSyncDeletesMoreThan500MissingRowsInBatches() = runBlocking {
+        database.memoDao().upsertAll((1..600).map { memo("memos/bulk-$it") })
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = emptyList(),
+            archived = emptyList(),
+            syncedAtEpochMs = 500L,
+        )
+        assertTrue(database.memoDao().getNamesForAccount(accountKey).isEmpty())
+        assertEquals(500L, store.observeLastSyncedAt(accountKey).first())
     }
 }

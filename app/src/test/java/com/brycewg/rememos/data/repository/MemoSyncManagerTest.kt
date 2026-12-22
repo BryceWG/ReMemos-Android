@@ -143,6 +143,8 @@ class MemoSyncManagerTest {
         displayName = "Bob",
         name = "users/2",
     )
+    private val authMeBody = """{"name":"users/1","username":"alice"}"""
+    private val otherAuthMeBody = """{"name":"users/2","username":"bob"}"""
 
     private fun memoEntity(
         name: String,
@@ -154,6 +156,7 @@ class MemoSyncManagerTest {
     ) = MemoEntity(
         accountKey = accountKey,
         name = name,
+        creator = "users/1",
         uid = name.removePrefix("memos/"),
         state = state,
         content = content,
@@ -211,19 +214,23 @@ class MemoSyncManagerTest {
         val store = MemoryMemoStore()
         val requests = mutableListOf<HttpRequestData>()
         val client = client(requests) { request ->
-            val state = request.url.parameters["state"]
-            val token = request.url.parameters["pageToken"]
-            when {
-                state == "NORMAL" && token == null -> jsonResponse(
-                    """{"memos":[{"name":"memos/1","content":"one","createTime":"2026-12-22T10:00:00Z"}],"nextPageToken":"p2"}""",
-                )
-                state == "NORMAL" && token == "p2" -> jsonResponse(
-                    """{"memos":[{"name":"memos/2","content":"two","createTime":"2026-12-22T10:01:00Z"}],"nextPageToken":""}""",
-                )
-                state == "ARCHIVED" && token == null -> jsonResponse(
-                    """{"memos":[{"name":"memos/3","state":"ARCHIVED","content":"three","createTime":"2026-12-22T10:02:00Z"}],"nextPageToken":""}""",
-                )
-                else -> error("unexpected request: $state/$token")
+            if (request.url.encodedPath == "/api/auth/me") {
+                jsonResponse(authMeBody)
+            } else {
+                val state = request.url.parameters["state"]
+                val token = request.url.parameters["pageToken"]
+                when {
+                    state == "NORMAL" && token == null -> jsonResponse(
+                        """{"memos":[{"name":"memos/1","content":"one","createTime":"2026-12-22T10:00:00Z"}],"nextPageToken":"p2"}""",
+                    )
+                    state == "NORMAL" && token == "p2" -> jsonResponse(
+                        """{"memos":[{"name":"memos/2","content":"two","createTime":"2026-12-22T10:01:00Z"}],"nextPageToken":""}""",
+                    )
+                    state == "ARCHIVED" && token == null -> jsonResponse(
+                        """{"memos":[{"name":"memos/3","state":"ARCHIVED","content":"three","createTime":"2026-12-22T10:02:00Z"}],"nextPageToken":""}""",
+                    )
+                    else -> error("unexpected request: $state/$token")
+                }
             }
         }
         val scope = newScope()
@@ -234,9 +241,12 @@ class MemoSyncManagerTest {
             assertNull(state.failure)
             assertEquals(1, store.applyCalls)
             assertEquals(setOf("memos/1", "memos/2", "memos/3"), store.memos.values.map { it.name }.toSet())
-            assertEquals(3, requests.size)
-            assertTrue(requests.all { it.url.parameters["pageSize"] == "100" })
-            assertEquals(listOf("NORMAL", "NORMAL", "ARCHIVED"), requests.map { it.url.parameters["state"] })
+            val memoRequests = requests.filter { it.url.encodedPath == "/api/memos" }
+            assertEquals(5, requests.size)
+            assertEquals(listOf("/api/auth/me", "/api/memos", "/api/memos", "/api/memos", "/api/auth/me"), requests.map { it.url.encodedPath })
+            assertEquals(3, memoRequests.size)
+            assertTrue(memoRequests.all { it.url.parameters["pageSize"] == "100" })
+            assertEquals(listOf("NORMAL", "NORMAL", "ARCHIVED"), memoRequests.map { it.url.parameters["state"] })
             assertEquals(99_000L, store.lastSynced[accountKey])
         } finally {
             scope.cancel()
@@ -249,17 +259,21 @@ class MemoSyncManagerTest {
         store.seed(memoEntity("memos/local", content = "keep me"))
         var requests = 0
         val client = client { request ->
-            requests++
-            val token = request.url.parameters["pageToken"]
-            when {
-                request.url.parameters["state"] == "NORMAL" && token == null -> jsonResponse(
-                    """{"memos":[{"name":"memos/1"}],"nextPageToken":"p2"}""",
-                )
-                request.url.parameters["state"] == "NORMAL" && token == "p2" -> jsonResponse(
-                    """{"message":"boom"}""",
-                    HttpStatusCode.InternalServerError,
-                )
-                else -> error("unexpected request: ${request.url}")
+            if (request.url.encodedPath == "/api/auth/me") {
+                jsonResponse(authMeBody)
+            } else {
+                requests++
+                val token = request.url.parameters["pageToken"]
+                when {
+                    request.url.parameters["state"] == "NORMAL" && token == null -> jsonResponse(
+                        """{"memos":[{"name":"memos/1"}],"nextPageToken":"p2"}""",
+                    )
+                    request.url.parameters["state"] == "NORMAL" && token == "p2" -> jsonResponse(
+                        """{"message":"boom"}""",
+                        HttpStatusCode.InternalServerError,
+                    )
+                    else -> error("unexpected request: ${request.url}")
+                }
             }
         }
         val scope = newScope()
@@ -281,10 +295,14 @@ class MemoSyncManagerTest {
         val store = MemoryMemoStore()
         store.seed(memoEntity("memos/local"))
         val client = client { request ->
-            when (request.url.parameters["pageToken"]) {
-                null -> jsonResponse("""{"memos":[{"name":"memos/1"}],"nextPageToken":"stuck"}""")
-                "stuck" -> jsonResponse("""{"memos":[{"name":"memos/2"}],"nextPageToken":"stuck"}""")
-                else -> error("unexpected token")
+            if (request.url.encodedPath == "/api/auth/me") {
+                jsonResponse(authMeBody)
+            } else {
+                when (request.url.parameters["pageToken"]) {
+                    null -> jsonResponse("""{"memos":[{"name":"memos/1"}],"nextPageToken":"stuck"}""")
+                    "stuck" -> jsonResponse("""{"memos":[{"name":"memos/2"}],"nextPageToken":"stuck"}""")
+                    else -> error("unexpected token")
+                }
             }
         }
         val scope = newScope()
@@ -305,10 +323,12 @@ class MemoSyncManagerTest {
         val store = MemoryMemoStore()
         store.seed(memoEntity("memos/local", content = "old"))
         val client = client { request ->
-            if (request.url.parameters["state"] == "NORMAL") {
-                jsonResponse("""{"memos":[{"name":"memos/new","content":"remote"}],"nextPageToken":""}""")
-            } else {
-                jsonResponse("""{"message":"archived failed"}""", HttpStatusCode.Forbidden)
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(authMeBody)
+                request.url.parameters["state"] == "NORMAL" -> jsonResponse(
+                    """{"memos":[{"name":"memos/new","content":"remote"}],"nextPageToken":""}""",
+                )
+                else -> jsonResponse("""{"message":"archived failed"}""", HttpStatusCode.Forbidden)
             }
         }
         val scope = newScope()
@@ -330,6 +350,9 @@ class MemoSyncManagerTest {
         val store = MemoryMemoStore()
         var phase = 0
         val client = client { request ->
+            if (request.url.encodedPath == "/api/auth/me") {
+                return@client jsonResponse(authMeBody)
+            }
             val state = request.url.parameters["state"]
             val body = when (phase) {
                 0 -> when (state) {
@@ -389,15 +412,15 @@ class MemoSyncManagerTest {
         store.seed(memoEntity("memos/c", content = "remote old"))
         store.setPending(accountKey, setOf("memos/a", "memos/b"))
         val client = client { request ->
-            if (request.url.parameters["state"] == "NORMAL") {
-                jsonResponse(
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(authMeBody)
+                request.url.parameters["state"] == "NORMAL" -> jsonResponse(
                     """{"memos":[
                         {"name":"memos/a","content":"remote overwrite","createTime":"2026-12-22T10:00:00Z"},
                         {"name":"memos/c","content":"remote new","createTime":"2026-12-22T10:00:00Z"}
                     ]}""",
                 )
-            } else {
-                jsonResponse("""{"memos":[]}""")
+                else -> jsonResponse("""{"memos":[]}""")
             }
         }
         val scope = newScope()
@@ -420,13 +443,15 @@ class MemoSyncManagerTest {
         val release = CompletableDeferred<Unit>()
         var normalRequests = 0
         val client = client { request ->
-            if (request.url.parameters["state"] == "NORMAL") {
-                normalRequests++
-                if (normalRequests == 1) started.complete(Unit)
-                release.await()
-                jsonResponse("""{"memos":[]}""")
-            } else {
-                jsonResponse("""{"memos":[]}""")
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(authMeBody)
+                request.url.parameters["state"] == "NORMAL" -> {
+                    normalRequests++
+                    if (normalRequests == 1) started.complete(Unit)
+                    release.await()
+                    jsonResponse("""{"memos":[]}""")
+                }
+                else -> jsonResponse("""{"memos":[]}""")
             }
         }
         val scope = newScope()
@@ -457,10 +482,14 @@ class MemoSyncManagerTest {
         val scope = newScope()
         try {
             val manager = MemoSyncManager(store, scope)
-            val handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { _ ->
-                started.complete(Unit)
-                release.await()
-                jsonResponse("""{"memos":[{"name":"memos/late","content":"late"}],"nextPageToken":""}""")
+            val handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { request ->
+                if (request.url.encodedPath == "/api/auth/me") {
+                    jsonResponse(authMeBody)
+                } else {
+                    started.complete(Unit)
+                    release.await()
+                    jsonResponse("""{"memos":[{"name":"memos/late","content":"late"}],"nextPageToken":""}""")
+                }
             }
             val repository = AccountRepository(
                 preferences = preferences,
@@ -538,17 +567,21 @@ class MemoSyncManagerTest {
         val store = MemoryMemoStore()
         val otherKey = otherAccount.accountKey()
         val clientA = client { request ->
-            if (request.url.parameters["state"] == "NORMAL") {
-                jsonResponse("""{"memos":[{"name":"memos/a-note","content":"A"}],"nextPageToken":""}""")
-            } else {
-                jsonResponse("""{"memos":[]}""")
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(authMeBody)
+                request.url.parameters["state"] == "NORMAL" -> jsonResponse(
+                    """{"memos":[{"name":"memos/a-note","content":"A"}],"nextPageToken":""}""",
+                )
+                else -> jsonResponse("""{"memos":[]}""")
             }
         }
         val clientB = client { request ->
-            if (request.url.parameters["state"] == "NORMAL") {
-                jsonResponse("""{"memos":[{"name":"memos/b-note","content":"B"}],"nextPageToken":""}""")
-            } else {
-                jsonResponse("""{"memos":[]}""")
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(otherAuthMeBody)
+                request.url.parameters["state"] == "NORMAL" -> jsonResponse(
+                    """{"memos":[{"name":"memos/b-note","content":"B"}],"nextPageToken":""}""",
+                )
+                else -> jsonResponse("""{"memos":[]}""")
             }
         }
         val scope = newScope()
@@ -591,6 +624,147 @@ class MemoSyncManagerTest {
             assertEquals(SyncFailureKind.Timeout, timeout.failure?.kind)
             assertEquals(0, store.applyCalls)
             assertEquals("local", store.memos.values.single().content)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun authMe401BeforePullKeepsLocalDataAndLastSync() = runBlocking {
+        val store = MemoryMemoStore()
+        store.seed(memoEntity("memos/private", content = "secret"))
+        store.lastSynced[accountKey] = 555L
+        var memoRequests = 0
+        val client = client { request ->
+            if (request.url.encodedPath == "/api/auth/me") {
+                jsonResponse("""{"message":"expired"}""", HttpStatusCode.Unauthorized)
+            } else {
+                memoRequests++
+                jsonResponse("""{"memos":[]}""")
+            }
+        }
+        val scope = newScope()
+        try {
+            val manager = MemoSyncManager(store, scope)
+            manager.requestSync(account, client)
+            val state = awaitIdle(manager)
+            assertEquals(SyncFailureKind.Unauthorized, state.failure?.kind)
+            assertEquals(401, state.failure?.statusCode)
+            assertEquals(0, memoRequests)
+            assertEquals(0, store.applyCalls)
+            assertEquals("secret", store.memos.values.single().content)
+            assertEquals(555L, store.lastSynced[accountKey])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun authMe401AfterPullKeepsLocalDataAndLastSync() = runBlocking {
+        val store = MemoryMemoStore()
+        store.seed(memoEntity("memos/private", content = "secret"))
+        store.lastSynced[accountKey] = 777L
+        var authCalls = 0
+        val client = client { request ->
+            when {
+                request.url.encodedPath == "/api/auth/me" -> {
+                    authCalls++
+                    if (authCalls == 1) {
+                        jsonResponse(authMeBody)
+                    } else {
+                        jsonResponse("""{"message":"expired"}""", HttpStatusCode.Unauthorized)
+                    }
+                }
+                request.url.parameters["state"] == "NORMAL" -> jsonResponse(
+                    """{"memos":[{"name":"memos/remote","content":"public"}],"nextPageToken":""}""",
+                )
+                else -> jsonResponse("""{"memos":[]}""")
+            }
+        }
+        val scope = newScope()
+        try {
+            val manager = MemoSyncManager(store, scope)
+            manager.requestSync(account, client)
+            val state = awaitIdle(manager)
+            assertEquals(SyncFailureKind.Unauthorized, state.failure?.kind)
+            assertEquals(401, state.failure?.statusCode)
+            assertEquals(2, authCalls)
+            assertEquals(0, store.applyCalls)
+            assertEquals(listOf("memos/private"), store.memos.values.map { it.name })
+            assertEquals("secret", store.memos.values.single().content)
+            assertEquals(777L, store.lastSynced[accountKey])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun authMeDifferentUserBeforeOrAfterPullFailsAndKeepsLocalData() = runBlocking {
+        for (mismatchBefore in listOf(true, false)) {
+            val store = MemoryMemoStore()
+            store.seed(memoEntity("memos/private", content = "secret"))
+            store.lastSynced[accountKey] = 888L
+            var authCalls = 0
+            val client = client { request ->
+                when {
+                    request.url.encodedPath == "/api/auth/me" -> {
+                        authCalls++
+                        val mismatch = if (mismatchBefore) authCalls == 1 else authCalls == 2
+                        jsonResponse(if (mismatch) otherAuthMeBody else authMeBody)
+                    }
+                    request.url.parameters["state"] == "NORMAL" -> jsonResponse(
+                        """{"memos":[{"name":"memos/remote","content":"public"}],"nextPageToken":""}""",
+                    )
+                    else -> jsonResponse("""{"memos":[]}""")
+                }
+            }
+            val scope = newScope()
+            try {
+                val manager = MemoSyncManager(store, scope)
+                manager.requestSync(account, client)
+                val state = awaitIdle(manager)
+                assertEquals(SyncFailureKind.Unauthorized, state.failure?.kind)
+                assertNull(state.failure?.statusCode)
+                assertEquals(if (mismatchBefore) 1 else 2, authCalls)
+                assertEquals(0, store.applyCalls)
+                assertEquals(listOf("memos/private"), store.memos.values.map { it.name })
+                assertEquals("secret", store.memos.values.single().content)
+                assertEquals(888L, store.lastSynced[accountKey])
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun initialSyncRunsOncePerLoginAndResetsAfterCleanup() = runBlocking {
+        val store = MemoryMemoStore()
+        var normalRequests = 0
+        val client = client { request ->
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(authMeBody)
+                request.url.parameters["state"] == "NORMAL" -> {
+                    normalRequests++
+                    jsonResponse("""{"memos":[]}""")
+                }
+                else -> jsonResponse("""{"memos":[]}""")
+            }
+        }
+        val scope = newScope()
+        try {
+            val manager = MemoSyncManager(store, scope)
+            assertTrue(manager.requestInitialSync(account, client))
+            assertNull(awaitIdle(manager).failure)
+            assertEquals(1, normalRequests)
+
+            assertFalse(manager.requestInitialSync(account, client))
+            delay(100)
+            assertEquals(1, normalRequests)
+
+            assertTrue(manager.cancelSyncAndClearAll())
+            assertTrue(manager.requestInitialSync(account, client))
+            assertNull(awaitIdle(manager).failure)
+            assertEquals(2, normalRequests)
         } finally {
             scope.cancel()
         }

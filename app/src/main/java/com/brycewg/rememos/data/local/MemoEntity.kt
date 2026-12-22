@@ -15,6 +15,7 @@ import androidx.room3.Index
 data class MemoEntity(
     val accountKey: String,
     val name: String,
+    val creator: String,
     val uid: String,
     val state: String,
     val content: String,

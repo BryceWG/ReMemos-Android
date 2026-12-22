@@ -65,6 +65,7 @@ fun MemoDto.toMemoEntity(
     return MemoEntity(
         accountKey = accountKey,
         name = name.trim(),
+        creator = creator.trim(),
         uid = id,
         state = normalizedState.ifBlank { MemosState.NORMAL },
         content = content,

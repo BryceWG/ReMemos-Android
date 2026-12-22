@@ -86,6 +86,7 @@ class ReMemosMigrationTest {
         val legacy = database.memoDao().getAllForAccount("")
         assertEquals(1, legacy.size)
         assertEquals("memos/legacy", legacy.single().name)
+        assertEquals("", legacy.single().creator)
         assertEquals("legacy", legacy.single().uid)
         assertEquals("legacy content", legacy.single().content)
         val pending = database.pendingOpDao().getAllForAccount("")
@@ -100,6 +101,7 @@ class ReMemosMigrationTest {
                 MemoEntity(
                     accountKey = accountKey,
                     name = "memos/v2",
+                    creator = "users/1",
                     uid = "v2",
                     state = "NORMAL",
                     content = "v2 content",
@@ -116,7 +118,9 @@ class ReMemosMigrationTest {
             archived = emptyList(),
             syncedAtEpochMs = 42L,
         )
-        assertEquals(listOf("memos/v2"), store.observeTimeline(accountKey, 20).first().map { it.name })
+        val migratedV2 = store.observeTimeline(accountKey, 20).first()
+        assertEquals(listOf("memos/v2"), migratedV2.map { it.name })
+        assertEquals("users/1", migratedV2.single().creator)
         assertEquals(42L, store.observeLastSyncedAt(accountKey).first())
         assertTrue(database.pendingOpDao().getAll().isNotEmpty())
     }

@@ -17,6 +17,7 @@ val MIGRATION_1_2: Migration = Migration(1, 2) { connection ->
         CREATE TABLE IF NOT EXISTS `memos_new` (
             `accountKey` TEXT NOT NULL,
             `name` TEXT NOT NULL,
+            `creator` TEXT NOT NULL,
             `uid` TEXT NOT NULL,
             `state` TEXT NOT NULL,
             `content` TEXT NOT NULL,
@@ -35,12 +36,12 @@ val MIGRATION_1_2: Migration = Migration(1, 2) { connection ->
     connection.execSql(
         """
         INSERT INTO `memos_new` (
-            `accountKey`, `name`, `uid`, `state`, `content`, `visibility`, `pinned`,
+            `accountKey`, `name`, `creator`, `uid`, `state`, `content`, `visibility`, `pinned`,
             `tagsJson`, `attachmentsJson`, `createTimeEpochMs`, `updateTimeEpochMs`,
             `displayTimeEpochMs`, `syncStatus`
         )
         SELECT
-            '', `name`, `uid`, `state`, `content`, `visibility`, `pinned`,
+            '', `name`, '', `uid`, `state`, `content`, `visibility`, `pinned`,
             `tagsJson`, `attachmentsJson`, `createTimeEpochMs`, `updateTimeEpochMs`,
             `displayTimeEpochMs`, `syncStatus`
         FROM `memos`

@@ -12,6 +12,7 @@ class FullSyncPlanTest {
     ) = MemoEntity(
         accountKey = "account",
         name = name,
+        creator = "users/1",
         uid = name.removePrefix("memos/"),
         state = state,
         content = content,

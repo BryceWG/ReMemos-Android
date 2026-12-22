@@ -83,7 +83,9 @@ class RoomMemoLocalStore(
                 memoDao.upsertAll(plan.upserts)
             }
             if (plan.deleteNames.isNotEmpty()) {
-                memoDao.deleteByNames(accountKey, plan.deleteNames)
+                plan.deleteNames.chunked(DELETE_BATCH_SIZE).forEach { batch ->
+                    memoDao.deleteByNames(accountKey, batch)
+                }
             }
             memoDao.upsertSyncMetadata(
                 SyncMetadataEntity(accountKey = accountKey, lastSyncedAtEpochMs = syncedAtEpochMs),
@@ -101,5 +103,6 @@ class RoomMemoLocalStore(
 
     companion object {
         const val SYNC_STATUS_SYNCED = "SYNCED"
+        const val DELETE_BATCH_SIZE = 500
     }
 }

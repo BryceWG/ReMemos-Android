@@ -85,6 +85,13 @@ fun DetailPage(
 
 @Composable
 private fun DetailContent(memo: MemoUiModel) {
+    if (memo.pinned) {
+        Text(
+            text = stringResource(R.string.notes_pinned),
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.primary,
+        )
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = androidx.compose.foundation.layout.PaddingValues(16.dp),

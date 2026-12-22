@@ -5,6 +5,7 @@ import com.brycewg.rememos.data.mapper.toMemoEntity
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.remote.memos.MemosResult
 import com.brycewg.rememos.data.remote.memos.MemosState
+import com.brycewg.rememos.data.remote.memos.UserDto
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
 import kotlinx.coroutines.CancellationException
@@ -62,6 +63,7 @@ class MemoSyncManager(
     private val lock = Any()
     private var activeJob: Job? = null
     private var generation = 0L
+    private var initialSyncRequested = false
     private val _state = MutableStateFlow(SyncState())
     val state: StateFlow<SyncState> = _state.asStateFlow()
 
@@ -70,7 +72,6 @@ class MemoSyncManager(
      * progress. Callers observe [state] for progress and error feedback.
      */
     fun requestSync(account: AccountInfo, client: MemosApiClient): Boolean {
-        val accountKey = account.accountKey()
         val started: Job
         synchronized(lock) {
             if (activeJob?.isActive == true) return false
@@ -79,7 +80,7 @@ class MemoSyncManager(
             val job = scope.launch(start = CoroutineStart.LAZY) {
                 var outcome: SyncOutcome = SyncOutcome.Cancelled
                 try {
-                    outcome = performSync(accountKey, client) {
+                    outcome = performSync(account, client) {
                         synchronized(lock) { generation == token }
                     }
                 } catch (e: CancellationException) {
@@ -108,11 +109,25 @@ class MemoSyncManager(
         return true
     }
 
+    /**
+     * Starts the automatic login sync at most once per process/login session. Activity
+     * recreation (for example rotation) re-enters the UI effect but must not trigger another
+     * full pull. Logout/login cleanup resets the guard via [cancelSyncAndClearAll].
+     */
+    fun requestInitialSync(account: AccountInfo, client: MemosApiClient): Boolean {
+        synchronized(lock) {
+            if (initialSyncRequested) return false
+            initialSyncRequested = true
+            return requestSync(account, client)
+        }
+    }
+
     /** Cancels any running sync and waits for it to finish before returning. */
     suspend fun cancelSyncAndJoin() {
         val job: Job?
         synchronized(lock) {
             generation++
+            initialSyncRequested = false
             job = activeJob
             activeJob = null
             _state.value = SyncState()
@@ -134,11 +149,15 @@ class MemoSyncManager(
     }
 
     private suspend fun performSync(
-        accountKey: String,
+        account: AccountInfo,
         client: MemosApiClient,
         isCurrent: () -> Boolean,
     ): SyncOutcome {
         if (!isCurrent()) return SyncOutcome.Cancelled
+        val beforeIdentity = verifySessionIdentity(client, account)
+        if (beforeIdentity != null) return beforeIdentity
+        if (!isCurrent()) return SyncOutcome.Cancelled
+
         val normalResult = client.listAllMemos(pageSize = PAGE_SIZE, state = MemosState.NORMAL)
         val normal = when (normalResult) {
             is MemosResult.Success -> normalResult.value
@@ -152,6 +171,14 @@ class MemoSyncManager(
         }
         if (!isCurrent()) return SyncOutcome.Cancelled
 
+        // Memos list endpoints are public; a revoked/expired PAT can still receive a 200 with
+        // only public notes. Re-check identity right before writing so such a response can
+        // never wipe local private/archived notes.
+        val afterIdentity = verifySessionIdentity(client, account)
+        if (afterIdentity != null) return afterIdentity
+        if (!isCurrent()) return SyncOutcome.Cancelled
+
+        val accountKey = account.accountKey()
         val normalEntities = normal.mapNotNull { dto ->
             if (dto.name.isBlank()) null else dto.toMemoEntity(accountKey, MemosState.NORMAL)
         }
@@ -173,6 +200,31 @@ class MemoSyncManager(
         }
         if (!applied) return SyncOutcome.Failure(SyncFailure(SyncFailureKind.Storage))
         return SyncOutcome.Success(normalEntities.size, archivedEntities.size)
+    }
+
+    private suspend fun verifySessionIdentity(
+        client: MemosApiClient,
+        account: AccountInfo,
+    ): SyncOutcome? {
+        return when (val result = client.getCurrentUser()) {
+            is MemosResult.Success -> {
+                if (matchesAccount(result.value, account)) {
+                    null
+                } else {
+                    SyncOutcome.Failure(SyncFailure(SyncFailureKind.Unauthorized))
+                }
+            }
+            else -> SyncOutcome.Failure(result.toSyncFailure())
+        }
+    }
+
+    private fun matchesAccount(user: UserDto, account: AccountInfo): Boolean {
+        val expectedName = account.name.trim()
+        if (expectedName.isNotEmpty()) {
+            return user.name.trim() == expectedName
+        }
+        val expectedUsername = account.username.trim()
+        return expectedUsername.isNotEmpty() && user.username.trim() == expectedUsername
     }
 
     private fun MemosResult<*>.toSyncFailure(): SyncFailure = when (this) {

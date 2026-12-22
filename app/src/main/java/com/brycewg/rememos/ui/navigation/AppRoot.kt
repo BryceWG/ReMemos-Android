@@ -56,7 +56,7 @@ fun AppRoot(
     LaunchedEffect(loggedInAccount?.accountKey()) {
         val account = loggedInAccount ?: return@LaunchedEffect
         val client = accountRepository.currentClient() ?: return@LaunchedEffect
-        syncManager.requestSync(account, client)
+        syncManager.requestInitialSync(account, client)
     }
 
     val rootRoute: Route = if (loggedInAccount != null) Route.Shell else Route.Login
