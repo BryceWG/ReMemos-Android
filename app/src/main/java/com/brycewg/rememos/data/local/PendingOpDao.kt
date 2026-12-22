@@ -7,7 +7,7 @@ import androidx.room3.Upsert
 
 @Dao
 interface PendingOpDao {
-    @Query("SELECT * FROM pending_ops ORDER BY createdAtMs ASC")
+    @Query("SELECT * FROM pending_ops ORDER BY id ASC")
     suspend fun getAll(): List<PendingOpEntity>
 
     @Upsert

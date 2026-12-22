@@ -1,12 +1,10 @@
 package com.brycewg.rememos.ui.theme
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.brycewg.rememos.domain.model.AppThemeMode
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -18,6 +16,9 @@ private val LightCanvas = Color(0xFFF7F6F3)
 private val LightCard = Color(0xFFFFFFFF)
 private val DarkCanvas = Color(0xFF191918)
 private val DarkCard = Color(0xFF232320)
+
+private val LightWarning = Color(0xFFED6C02)
+private val DarkWarning = Color(0xFFFFB300)
 
 val ReMemosLightColors: Colors = lightColorScheme(
     background = LightCanvas,
@@ -31,17 +32,10 @@ val ReMemosDarkColors: Colors = darkColorScheme(
     surfaceContainer = DarkCard,
 )
 
-enum class AppThemeMode {
-    FollowSystem,
-    Light,
-    Dark,
-}
-
-@Stable
-class ThemePreferences {
-    var mode by mutableStateOf(AppThemeMode.FollowSystem)
-    var monetEnabled by mutableStateOf(false)
-}
+data class ThemePreferences(
+    val mode: AppThemeMode = AppThemeMode.FollowSystem,
+    val monetEnabled: Boolean = false,
+)
 
 fun ThemePreferences.colorSchemeMode(): ColorSchemeMode = when (mode) {
     AppThemeMode.FollowSystem -> if (monetEnabled) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
@@ -65,4 +59,11 @@ fun ReMemosTheme(
         controller = controller,
         content = content,
     )
+}
+
+/** App-level warning token; Miuix ships no built-in warning color role. */
+@Composable
+fun rememosWarningColor(): Color {
+    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    return if (isDark) DarkWarning else LightWarning
 }

@@ -6,7 +6,7 @@ import androidx.room3.RoomDatabase
 @Database(
     entities = [MemoEntity::class, PendingOpEntity::class],
     version = 1,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class ReMemosDatabase : RoomDatabase() {
     abstract fun memoDao(): MemoDao
