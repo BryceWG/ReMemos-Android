@@ -33,11 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
-import com.brycewg.rememos.data.local.MemoEntity
 import com.brycewg.rememos.domain.model.MemoViewPreset
 import com.brycewg.rememos.domain.model.TagNode
 import com.brycewg.rememos.domain.model.localDateKey
-import com.brycewg.rememos.domain.model.memoDateKey
 import com.brycewg.rememos.domain.model.shiftMonth
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -62,7 +60,7 @@ import java.time.ZoneId
 fun NotesDrawer(
     accountUsername: String,
     uiState: NotesUiState,
-    normalEntities: List<MemoEntity>,
+    dateCounts: Map<String, Int>,
     collapsedTags: Set<String>,
     lastSyncedText: String,
     contentPadding: PaddingValues,
@@ -77,14 +75,6 @@ fun NotesDrawer(
     onTagMore: (String) -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
-    val dateCounts = remember(normalEntities, zone) {
-        val counts = HashMap<String, Int>()
-        for (memo in normalEntities) {
-            val key = memoDateKey(memo.displayTimeEpochMs, memo.createTimeEpochMs, zone)
-            counts[key] = (counts[key] ?: 0) + 1
-        }
-        counts
-    }
     var calYear by rememberSaveable { mutableIntStateOf(LocalDate.now().year) }
     var calMonth by rememberSaveable { mutableIntStateOf(LocalDate.now().monthValue) }
     val todayKey = remember(zone) { localDateKey(System.currentTimeMillis(), zone) }

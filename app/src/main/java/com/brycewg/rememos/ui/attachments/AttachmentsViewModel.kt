@@ -14,6 +14,7 @@ import com.brycewg.rememos.data.repository.decodeAttachments
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +40,8 @@ class AttachmentsViewModel(
     private val accountKey = account.accountKey()
     private val _state = MutableStateFlow(AttachmentsUiState())
     val state: StateFlow<AttachmentsUiState> = _state.asStateFlow()
+    private var loadMoreJob: Job? = null
+    private var generation = 0
 
     init {
         refresh()
@@ -46,18 +49,26 @@ class AttachmentsViewModel(
 
     fun refresh() {
         if (_state.value.isLoading) return
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        val currentGeneration = ++generation
         val client = clientProvider()
         if (client == null) {
             _state.value = _state.value.copy(errorMessage = "尚未连接服务器")
             return
         }
-        _state.value = _state.value.copy(isLoading = true, errorMessage = null)
+        _state.value = _state.value.copy(
+            isLoading = true,
+            isLoadingMore = false,
+            errorMessage = null,
+        )
         viewModelScope.launch {
             val result = try {
                 client.listAttachments(pageSize = PAGE_SIZE)
             } catch (_: Exception) {
                 null
             }
+            if (currentGeneration != generation) return@launch
             _state.value = when (result) {
                 is MemosResult.Success -> AttachmentsUiState(
                     items = result.value.attachments.distinctBy { it.name },
@@ -80,30 +91,34 @@ class AttachmentsViewModel(
         val current = _state.value
         if (current.isLoading || current.isLoadingMore || current.nextPageToken.isBlank()) return
         val client = clientProvider() ?: return
+        val currentGeneration = generation
+        val pageToken = current.nextPageToken
         _state.value = current.copy(isLoadingMore = true)
-        viewModelScope.launch {
+        loadMoreJob = viewModelScope.launch {
             val result = try {
-                client.listAttachments(pageSize = PAGE_SIZE, pageToken = current.nextPageToken)
+                client.listAttachments(pageSize = PAGE_SIZE, pageToken = pageToken)
             } catch (_: Exception) {
                 null
             }
+            if (currentGeneration != generation) return@launch
+            val latest = _state.value
             _state.value = when (result) {
                 is MemosResult.Success -> {
                     val merged = LinkedHashMap<String, AttachmentDto>()
-                    for (item in current.items) if (item.name.isNotBlank()) merged[item.name] = item
+                    for (item in latest.items) if (item.name.isNotBlank()) merged[item.name] = item
                     for (item in result.value.attachments) if (item.name.isNotBlank()) merged[item.name] = item
-                    current.copy(
+                    latest.copy(
                         items = merged.values.toList(),
                         isLoadingMore = false,
                         nextPageToken = result.value.nextPageToken.trim(),
                         errorMessage = null,
                     )
                 }
-                null -> current.copy(
+                null -> latest.copy(
                     isLoadingMore = false,
                     errorMessage = "加载更多附件失败，请重试",
                 )
-                else -> current.copy(
+                else -> latest.copy(
                     isLoadingMore = false,
                     errorMessage = attachmentErrorMessage(result),
                 )

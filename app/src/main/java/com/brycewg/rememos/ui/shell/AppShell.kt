@@ -146,6 +146,7 @@ fun AppShell(
                         )
                         ShellDestination.Calendar -> CalendarPage(
                             account = account,
+                            localStore = memoLocalStore,
                             notesViewModel = notesViewModel,
                             onOpenDetail = onOpenDetail,
                             onOpenEditor = onOpenEditor,

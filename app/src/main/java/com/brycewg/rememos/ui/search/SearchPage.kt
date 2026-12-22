@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +42,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SearchBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -62,7 +63,7 @@ fun SearchPage(
         factory = SearchViewModel.factory(account, localStore),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -91,22 +92,17 @@ fun SearchPage(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding()),
         ) {
-            SearchBar(
-                inputField = {
-                    InputField(
-                        query = state.query,
-                        onQueryChange = viewModel::onQueryChange,
-                        onSearch = { expanded = false },
-                        expanded = expanded,
-                        onExpandedChange = { expanded = it },
-                        label = "搜索关键词或输入 #标签（例如 #日记/学习 笔记）",
-                    )
-                },
+            InputField(
+                query = state.query,
+                onQueryChange = viewModel::onQueryChange,
+                onSearch = { expanded = false },
                 expanded = expanded,
                 onExpandedChange = { expanded = it },
-            ) {
-                Box(modifier = Modifier.fillMaxSize())
-            }
+                label = "搜索关键词或输入 #标签（例如 #日记/学习 笔记）",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            )
 
             if (state.tagSuggestions.isNotEmpty()) {
                 FlowRow(

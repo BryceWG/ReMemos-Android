@@ -31,6 +31,8 @@ import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.domain.model.aggregateTags
 import com.brycewg.rememos.domain.model.buildTagTree
 import com.brycewg.rememos.domain.model.extractTags
+import com.brycewg.rememos.domain.model.isOwnedByUser
+import com.brycewg.rememos.domain.model.memoDateKey
 import com.brycewg.rememos.domain.model.formatMemosAsMarkdown
 import com.brycewg.rememos.domain.model.memoMatchesTag
 import com.brycewg.rememos.domain.model.normalizeTag
@@ -55,11 +57,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 
 data class ExportPayload(
     val markdown: String,
     val count: Int,
     val defaultFilename: String,
+)
+
+data class TagBatchImpact(
+    val total: Int,
+    val archived: Int,
 )
 
 @Immutable
@@ -138,12 +146,18 @@ class NotesViewModel(
     )
     private val manualRefresh = MutableStateFlow(false)
     private val _expandedNames = MutableStateFlow(
-        savedStateHandle.get<ArrayList<String>>(KEY_EXPANDED)?.toSet().orEmpty(),
+        savedStateHandle.get<ArrayList<String>>(KEY_EXPANDED)
+            ?.takeIf { it.size <= MAX_SAVED_SELECTION }
+            ?.toSet()
+            .orEmpty(),
     )
     val expandedNames: StateFlow<Set<String>> = _expandedNames.asStateFlow()
 
     private val _collapsedTags = MutableStateFlow(
-        savedStateHandle.get<ArrayList<String>>(KEY_COLLAPSED_TAGS)?.toSet().orEmpty(),
+        savedStateHandle.get<ArrayList<String>>(KEY_COLLAPSED_TAGS)
+            ?.takeIf { it.size <= MAX_SAVED_SELECTION }
+            ?.toSet()
+            .orEmpty(),
     )
     val collapsedTags: StateFlow<Set<String>> = _collapsedTags.asStateFlow()
 
@@ -152,8 +166,17 @@ class NotesViewModel(
 
     private val _batchMode = MutableStateFlow(savedStateHandle.get<Boolean>(KEY_BATCH_MODE) ?: false)
     private val _batchSelected = MutableStateFlow(
-        savedStateHandle.get<ArrayList<String>>(KEY_BATCH_SELECTED)?.toSet().orEmpty(),
+        savedStateHandle.get<ArrayList<String>>(KEY_BATCH_SELECTED)
+            ?.takeIf { it.size <= MAX_SAVED_SELECTION }
+            ?.toSet()
+            .orEmpty(),
     )
+    private val batchProgressMax = AtomicInteger(0)
+    private val _pendingExport = MutableStateFlow<ExportPayload?>(null)
+    val pendingExport: StateFlow<ExportPayload?> = _pendingExport.asStateFlow()
+    private val _tagImpact = MutableStateFlow<TagBatchImpact?>(null)
+    val tagImpact: StateFlow<TagBatchImpact?> = _tagImpact.asStateFlow()
+    private var tagImpactJob: kotlinx.coroutines.Job? = null
     private val _batchBusy = MutableStateFlow(false)
     private val _batchProgress = MutableStateFlow<String?>(null)
 
@@ -209,6 +232,20 @@ class NotesViewModel(
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val normalEntities: StateFlow<List<MemoEntity>> = normalEntitiesState
+
+    /** Per-local-date memo counts for the drawer mini calendar, computed off the main thread. */
+    val dateCounts: StateFlow<Map<String, Int>> = normalEntitiesState
+        .map { list ->
+            val zone = ZoneId.systemDefault()
+            val counts = HashMap<String, Int>()
+            for (memo in list) {
+                val key = memoDateKey(memo.displayTimeEpochMs, memo.createTimeEpochMs, zone)
+                counts[key] = (counts[key] ?: 0) + 1
+            }
+            counts
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     private val tagDataFlow = normalEntitiesState
         .map { list ->
@@ -403,7 +440,7 @@ class NotesViewModel(
             if (!add(name)) remove(name)
         }.toSet()
         _expandedNames.value = next
-        savedStateHandle[KEY_EXPANDED] = ArrayList(next)
+        persistSavedSelection(KEY_EXPANDED, next)
     }
 
     fun toggleTagExpanded(path: String) {
@@ -411,12 +448,12 @@ class NotesViewModel(
             if (!add(path)) remove(path)
         }.toSet()
         _collapsedTags.value = next
-        savedStateHandle[KEY_COLLAPSED_TAGS] = ArrayList(next)
+        persistSavedSelection(KEY_COLLAPSED_TAGS, next)
     }
 
     fun expandAllTags() {
         _collapsedTags.value = emptySet()
-        savedStateHandle[KEY_COLLAPSED_TAGS] = ArrayList<String>()
+        persistSavedSelection(KEY_COLLAPSED_TAGS, emptySet())
     }
 
     fun collapseAllTags() {
@@ -431,7 +468,7 @@ class NotesViewModel(
         }
         walk(uiState.value.tagTree)
         _collapsedTags.value = all
-        savedStateHandle[KEY_COLLAPSED_TAGS] = ArrayList(all)
+        persistSavedSelection(KEY_COLLAPSED_TAGS, all)
     }
 
     fun toggleTask(name: String, line: Int, checked: Boolean) {
@@ -506,7 +543,19 @@ class NotesViewModel(
 
     private fun persistBatchSelection(names: Set<String>) {
         _batchSelected.value = names
-        savedStateHandle[KEY_BATCH_SELECTED] = ArrayList(names)
+        persistSavedSelection(KEY_BATCH_SELECTED, names)
+    }
+
+    /**
+     * Avoids TransactionTooLargeException when thousands of names are selected: oversized sets
+     * stay in memory for configuration changes but are intentionally not written to saved state.
+     */
+    private fun persistSavedSelection(key: String, names: Set<String>) {
+        if (names.size > MAX_SAVED_SELECTION) {
+            savedStateHandle.remove<ArrayList<String>>(key)
+        } else {
+            savedStateHandle[key] = ArrayList(names)
+        }
     }
 
     private fun currentFilter(): MemoListFilter = MemoListFilter(
@@ -539,6 +588,14 @@ class NotesViewModel(
         return result
     }
 
+    private fun reportBatchProgress(label: String, done: Int, total: Int) {
+        // Callbacks can arrive from several coroutines; never let the shown count go backwards.
+        val shown = batchProgressMax.accumulateAndGet(done) { previous, next ->
+            maxOf(previous, next)
+        }
+        _batchProgress.value = "$label $shown / $total"
+    }
+
     private fun beginBatch(
         label: String,
         action: suspend (
@@ -558,6 +615,7 @@ class NotesViewModel(
             return false
         }
         _batchBusy.value = true
+        batchProgressMax.set(0)
         _batchProgress.value = "$label 0 / ${_batchSelected.value.size}"
         viewModelScope.launch {
             val targets = selectedEntities()
@@ -569,7 +627,7 @@ class NotesViewModel(
             }
             val job = try {
                 action(client, targets, { done, total ->
-                    _batchProgress.value = "$label $done / $total"
+                    reportBatchProgress(label, done, total)
                 }) { summary ->
                     viewModelScope.launch { finishBatch(summary) }
                 }
@@ -591,6 +649,7 @@ class NotesViewModel(
     private fun finishBatch(summary: BatchOperationSummary) {
         _batchBusy.value = false
         _batchProgress.value = null
+        batchProgressMax.set(0)
         val activeView = _view.value
         val next = _batchSelected.value.toMutableSet()
         for (outcome in summary.outcomes) {
@@ -732,6 +791,45 @@ class NotesViewModel(
         }
     }
 
+    private fun matchingOwnedTagTargets(
+        all: List<MemoEntity>,
+        rawTag: String,
+        includeChildren: Boolean,
+    ): List<MemoEntity> {
+        val target = normalizeTag(rawTag)
+        if (target.isEmpty()) return emptyList()
+        val currentUser = account.userResource()
+        return all.filter { entity ->
+            if (!isOwnedByUser(entity.creator, currentUser)) return@filter false
+            val tags = entity.toUiModel(account.serverUrl, currentUser).tags
+            if (includeChildren) memoMatchesTag(tags, target) else target in tags
+        }
+    }
+
+    /** Loads the affected-note count for the currently open rename/delete tag dialog. */
+    fun loadTagImpact(rawTag: String?, includeChildren: Boolean) {
+        tagImpactJob?.cancel()
+        if (rawTag == null) {
+            _tagImpact.value = null
+            return
+        }
+        _tagImpact.value = null
+        tagImpactJob = viewModelScope.launch {
+            _tagImpact.value = previewTagImpact(rawTag, includeChildren)
+        }
+    }
+
+    /** Counts notes (including archived) that a global tag rename/delete would modify. */
+    suspend fun previewTagImpact(rawTag: String, includeChildren: Boolean): TagBatchImpact =
+        withContext(Dispatchers.IO) {
+            val all = localStore.getAllForAccount(accountKey)
+            val targets = matchingOwnedTagTargets(all, rawTag, includeChildren)
+            TagBatchImpact(
+                total = targets.size,
+                archived = targets.count { it.state.equals("ARCHIVED", ignoreCase = true) },
+            )
+        }
+
     fun renameTagEverywhere(rawOld: String, rawNew: String, includeChildren: Boolean) {
         val oldTag = normalizeTag(rawOld)
         val newTag = normalizeTag(rawNew)
@@ -745,12 +843,7 @@ class NotesViewModel(
         }
         beginGlobalTagBatch(
             label = "批量替换标签",
-            selector = { all ->
-                all.filter { entity ->
-                    val tags = entity.toUiModel(account.serverUrl, account.userResource()).tags
-                    if (includeChildren) memoMatchesTag(tags, oldTag) else oldTag in tags
-                }
-            },
+            selector = { all -> matchingOwnedTagTargets(all, oldTag, includeChildren) },
         ) { client, targets, onProgress, onDone ->
             batchService.submitReplaceTag(
                 accountKey = accountKey,
@@ -774,12 +867,7 @@ class NotesViewModel(
         }
         beginGlobalTagBatch(
             label = "批量移除标签",
-            selector = { all ->
-                all.filter { entity ->
-                    val tags = entity.toUiModel(account.serverUrl, account.userResource()).tags
-                    if (includeChildren) memoMatchesTag(tags, tag) else tag in tags
-                }
-            },
+            selector = { all -> matchingOwnedTagTargets(all, tag, includeChildren) },
         ) { client, targets, onProgress, onDone ->
             batchService.submitRemoveTag(
                 accountKey = accountKey,
@@ -814,19 +902,20 @@ class NotesViewModel(
             return
         }
         _batchBusy.value = true
+        batchProgressMax.set(0)
         _batchProgress.value = "$label 0 / 0"
         viewModelScope.launch {
             val all = withContext(Dispatchers.IO) { localStore.getAllForAccount(accountKey) }
-            val targets = selector(all)
+            val targets = withContext(Dispatchers.IO) { selector(all) }
             if (targets.isEmpty()) {
                 _batchBusy.value = false
                 _batchProgress.value = null
-                _userMessages.tryEmit("所选标签没有匹配的笔记")
+                _userMessages.tryEmit("没有可修改的匹配笔记")
                 return@launch
             }
             val job = try {
                 action(client, targets, { done, total ->
-                    _batchProgress.value = "$label $done / $total"
+                    reportBatchProgress(label, done, total)
                 }) { summary ->
                     viewModelScope.launch { finishBatch(summary) }
                 }
@@ -861,6 +950,38 @@ class NotesViewModel(
         )
     }
 
+    /** Keeps the pending export in the ViewModel so it survives Activity recreation in the picker. */
+    suspend fun createPendingExport(nowMs: Long = System.currentTimeMillis()): ExportPayload? {
+        val payload = buildExportMarkdown(nowMs) ?: return null
+        _pendingExport.value = payload
+        return payload
+    }
+
+    fun consumePendingExport(): ExportPayload? {
+        val payload = _pendingExport.value
+        _pendingExport.value = null
+        return payload
+    }
+
+    fun clearPendingExport() {
+        _pendingExport.value = null
+    }
+
+    /** Rebuilds export content when the saved pending payload was lost (e.g. process death). */
+    suspend fun rebuildPendingExport(nowMs: Long = System.currentTimeMillis()): ExportPayload? {
+        val targets = selectedEntities()
+        if (targets.isEmpty()) return null
+        val items = targets.map { entity -> entity.toExportMemoItem() }
+        val markdown = formatMemosAsMarkdown(items, exportedAtMs = nowMs, zone = ZoneId.systemDefault())
+        val formatter = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+        val stamp = formatter.format(java.time.Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()))
+        return ExportPayload(
+            markdown = markdown,
+            count = targets.size,
+            defaultFilename = "rememos-export-$stamp.md",
+        )
+    }
+
     private fun MemoEntity.toExportMemoItem(): ExportMemoItem {
         val ui = toUiModel(account.serverUrl, account.userResource())
         val attachments = com.brycewg.rememos.data.repository.decodeAttachments(attachmentsJson).map { att ->
@@ -883,6 +1004,7 @@ class NotesViewModel(
 
     companion object {
         const val PAGE_SIZE = 30
+        const val MAX_SAVED_SELECTION = 200
         private const val KEY_PAGES = "notes_loaded_pages"
         private const val KEY_EXPANDED = "notes_expanded_names"
         private const val KEY_VIEW = "notes_filter_view"

@@ -108,7 +108,8 @@ fun NotesPage(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val expandedNames by viewModel.expandedNames.collectAsStateWithLifecycle()
     val collapsedTags by viewModel.collapsedTags.collectAsStateWithLifecycle()
-    val normalEntities by viewModel.normalEntities.collectAsStateWithLifecycle()
+    val dateCounts by viewModel.dateCounts.collectAsStateWithLifecycle()
+    val tagImpact by viewModel.tagImpact.collectAsStateWithLifecycle()
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -130,25 +131,29 @@ fun NotesPage(
     var tagActionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var tagRenameTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var tagDeleteTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    val pendingExport = remember { mutableStateOf<ExportPayload?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/markdown"),
     ) { uri ->
-        val payload = pendingExport.value
-        pendingExport.value = null
-        if (uri != null && payload != null) {
-            scope.launch {
-                val ok = runCatching {
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(payload.markdown.toByteArray(Charsets.UTF_8))
-                        } ?: error("无法打开输出流")
-                    }
-                }.isSuccess
-                snackbarHostState.showSnackbar(
-                    if (ok) "已导出 ${payload.count} 条笔记为 Markdown" else "导出失败",
-                )
+        scope.launch {
+            if (uri == null) {
+                viewModel.clearPendingExport()
+                return@launch
             }
+            val payload = viewModel.consumePendingExport() ?: viewModel.rebuildPendingExport()
+            if (payload == null) {
+                snackbarHostState.showSnackbar("导出失败：未找到待导出内容，请重新选择笔记后再试")
+                return@launch
+            }
+            val ok = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(payload.markdown.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法打开输出流")
+                }
+            }.isSuccess
+            snackbarHostState.showSnackbar(
+                if (ok) "已导出 ${payload.count} 条笔记为 Markdown" else "导出失败",
+            )
         }
     }
 
@@ -218,9 +223,8 @@ fun NotesPage(
 
     fun launchExport() {
         scope.launch {
-            val payload = viewModel.buildExportMarkdown()
+            val payload = viewModel.createPendingExport()
             if (payload != null) {
-                pendingExport.value = payload
                 exportLauncher.launch(payload.defaultFilename)
             }
         }
@@ -460,7 +464,7 @@ fun NotesPage(
             NotesDrawer(
                 accountUsername = accountUsername,
                 uiState = uiState,
-                normalEntities = normalEntities,
+                dateCounts = dateCounts,
                 collapsedTags = collapsedTags,
                 lastSyncedText = lastSyncedText,
                 contentPadding = contentPadding,
@@ -727,6 +731,7 @@ fun NotesPage(
                 onClick = {
                     tagRenameTarget = actionTag
                     tagActionTarget = null
+                    viewModel.loadTagImpact(actionTag, batchIncludeChildren)
                 },
                 colors = ButtonDefaults.textButtonColorsPrimary(),
                 modifier = Modifier.fillMaxWidth(),
@@ -736,6 +741,7 @@ fun NotesPage(
                 onClick = {
                     tagDeleteTarget = actionTag
                     tagActionTarget = null
+                    viewModel.loadTagImpact(actionTag, batchIncludeChildren)
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -749,10 +755,18 @@ fun NotesPage(
 
     val renameTag = tagRenameTarget
     val renameState = remember(renameTag) { TextFieldState() }
+    val renameScopeText = tagImpact?.let { impact ->
+        if (impact.total == 0) {
+            "没有可修改的匹配笔记"
+        } else buildString {
+            append("将修改 ${impact.total} 条笔记")
+            if (impact.archived > 0) append("（其中 ${impact.archived} 条已归档，也会一并修改）")
+        }
+    } ?: "正在统计受影响的笔记…"
     OverlayDialog(
         show = renameTag != null,
         title = "重命名标签 #$renameTag",
-        summary = "将批量修改包含该标签的笔记正文；代码块与行内代码中的 #文字 不会改变。",
+        summary = "将批量修改包含该标签的笔记正文；代码块与行内代码中的 #文字 不会改变。\n$renameScopeText",
         onDismissRequest = { tagRenameTarget = null },
         renderInRootScaffold = false,
     ) {
@@ -792,6 +806,7 @@ fun NotesPage(
                         )
                         tagRenameTarget = null
                     },
+                    enabled = (tagImpact?.total ?: 0) > 0,
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     modifier = Modifier.weight(1f),
                 )
@@ -800,10 +815,18 @@ fun NotesPage(
     }
 
     val deleteTag = tagDeleteTarget
+    val deleteScopeText = tagImpact?.let { impact ->
+        if (impact.total == 0) {
+            "没有可修改的匹配笔记"
+        } else buildString {
+            append("将修改 ${impact.total} 条笔记")
+            if (impact.archived > 0) append("（其中 ${impact.archived} 条已归档，也会一并修改）")
+        }
+    } ?: "正在统计受影响的笔记…"
     OverlayDialog(
         show = deleteTag != null,
         title = "删除标签 #$deleteTag",
-        summary = "将从包含该标签的笔记正文中移除；代码块与行内代码中的 #文字 不会改变。",
+        summary = "将从包含该标签的笔记正文中移除；代码块与行内代码中的 #文字 不会改变。\n$deleteScopeText",
         onDismissRequest = { tagDeleteTarget = null },
         renderInRootScaffold = false,
     ) {
@@ -813,7 +836,10 @@ fun NotesPage(
         ) {
             TextButton(
                 text = if (batchIncludeChildren) "✓ 同时移除子标签" else "同时移除子标签",
-                onClick = { batchIncludeChildren = !batchIncludeChildren },
+                onClick = {
+                    batchIncludeChildren = !batchIncludeChildren
+                    viewModel.loadTagImpact(deleteTag, batchIncludeChildren)
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(
@@ -832,6 +858,7 @@ fun NotesPage(
                         viewModel.deleteTagEverywhere(target, batchIncludeChildren)
                         tagDeleteTarget = null
                     },
+                    enabled = (tagImpact?.total ?: 0) > 0,
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     modifier = Modifier.weight(1f),
                 )
