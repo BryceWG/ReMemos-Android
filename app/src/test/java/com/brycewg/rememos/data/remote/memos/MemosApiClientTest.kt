@@ -4,6 +4,8 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.ContentType
@@ -12,10 +14,16 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -214,6 +222,19 @@ class MemosApiClientTest {
         assertTrue(result is MemosResult.InvalidResponse)
         assertTrue((result as MemosResult.InvalidResponse).message.contains("重复"))
         assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun listAllMemosFailsWhenPageLimitIsExceeded() = runBlocking {
+        var requests = 0
+        val client = clientWith { _ ->
+            requests++
+            json("""{"memos":[{"name":"memos/$requests"}],"nextPageToken":"page-$requests"}""")
+        }
+        val result = withTimeout(2_000) { client.listAllMemos(maxPages = 3) }
+        assertTrue(result is MemosResult.InvalidResponse)
+        assertTrue((result as MemosResult.InvalidResponse).message.contains("上限"))
+        assertEquals(3, requests)
     }
 
     @Test
@@ -559,6 +580,24 @@ class MemosApiClientTest {
     }
 
     @Test
+    fun getDoesNotRetryTimeouts() = runBlocking {
+        val failures = listOf<Throwable>(
+            SocketTimeoutException("read timed out"),
+            HttpRequestTimeoutException("request timeout", 1_000L, null),
+            ConnectTimeoutException("connect timeout", null),
+        )
+        for (failure in failures) {
+            var attempts = 0
+            val result = clientWith {
+                attempts++
+                throw failure
+            }.getCurrentUser()
+            assertTrue("expected timeout for $failure", result is MemosResult.Timeout)
+            assertEquals("timeout must not be retried: $failure", 1, attempts)
+        }
+    }
+
+    @Test
     fun downloadBytesOnlyAttachesBearerForServerOrigin() = runBlocking {
         val requests = mutableListOf<HttpRequestData>()
         val client = clientWith(requests = requests) { _ ->
@@ -644,5 +683,46 @@ class MemosApiClientTest {
             MemosApiClient.MAX_DOWNLOAD_BYTES,
             (streamResult as MemosResult.PayloadTooLarge).maxBytes,
         )
+    }
+
+    @Test
+    fun downloadBytesStreamsAndCancelsUnboundedResponseAtLimit() = runBlocking {
+        val source = ByteChannel(autoFlush = false)
+        val producedBytes = AtomicLong()
+        val writer = launch(Dispatchers.Default) {
+            val chunk = ByteArray(8 * 1024) { 1 }
+            try {
+                while (isActive) {
+                    source.writeFully(chunk)
+                    producedBytes.addAndGet(chunk.size.toLong())
+                }
+            } catch (_: CancellationException) {
+                // Expected when the client stops reading and cancels the body channel.
+            } catch (_: Exception) {
+                // Closing/cancellation from the client side may surface as an IO error.
+            } finally {
+                source.close()
+            }
+        }
+        try {
+            val client = clientWith { _ ->
+                respond(
+                    content = source,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"),
+                )
+            }
+            val result = withTimeout(5_000) {
+                client.downloadBytes("https://memos.example.com/file/unbounded.bin")
+            }
+            assertTrue(result is MemosResult.PayloadTooLarge)
+            assertTrue(
+                "streaming limit should stop reading near 16 MiB, produced=${producedBytes.get()}",
+                producedBytes.get() <= MemosApiClient.MAX_DOWNLOAD_BYTES + 4L * 1024L * 1024L,
+            )
+        } finally {
+            writer.cancel()
+            source.cancel(IOException("test finished"))
+        }
     }
 }

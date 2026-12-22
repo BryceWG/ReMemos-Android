@@ -6,7 +6,7 @@ import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
-import io.ktor.client.request.request
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
@@ -284,11 +284,13 @@ class MemosApiClient(
         pinnedOnly: Boolean = false,
         hasIncompleteTasks: Boolean = false,
         hasAttachments: Boolean = false,
+        maxPages: Int = MAX_SYNC_PAGES,
     ): MemosResult<List<MemoDto>> {
         val memos = mutableListOf<MemoDto>()
         val seenTokens = mutableSetOf<String>()
+        val pageLimit = if (maxPages <= 0) MAX_SYNC_PAGES else maxPages
         var pageToken = ""
-        while (true) {
+        for (page in 0 until pageLimit) {
             val result = listMemos(
                 ListMemosOptions(
                     pageSize = pageSize,
@@ -305,7 +307,7 @@ class MemosApiClient(
             when (result) {
                 is MemosResult.Success -> {
                     memos += result.value.memos
-                    val next = result.value.nextPageToken
+                    val next = result.value.nextPageToken.trim()
                     if (next.isBlank()) return MemosResult.Success(memos)
                     if (!seenTokens.add(next)) {
                         return MemosResult.InvalidResponse("服务器返回了重复的分页标记")
@@ -315,6 +317,7 @@ class MemosApiClient(
                 else -> return errorResultFrom(result)
             }
         }
+        return MemosResult.InvalidResponse("服务器返回的分页超过上限")
     }
 
     suspend fun createMemo(request: CreateMemoRequest): MemosResult<MemoDto> {
@@ -469,8 +472,10 @@ class MemosApiClient(
         var retriesLeft = if (method == HttpMethod.Get) MAX_GET_RETRIES else 0
 
         while (true) {
-            val response: HttpResponse = try {
-                httpClient.request(url) {
+            val attempt: RequestAttempt = try {
+                // Keep the response body inside HttpStatement.execute so Ktor never buffers the
+                // whole payload before our streaming size guard can cancel it.
+                httpClient.prepareRequest(url) {
                     this.method = currentMethod
                     header(HttpHeaders.Accept, accept)
                     if (currentBody != null && currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head) {
@@ -479,6 +484,29 @@ class MemosApiClient(
                     }
                     if (token.isNotEmpty() && isSameOrigin(url, baseUrl)) {
                         header(HttpHeaders.Authorization, "Bearer $token")
+                    }
+                }.execute { response ->
+                    val status = response.status.value
+                    if (status in REDIRECT_STATUSES) {
+                        val location = response.headers[HttpHeaders.Location]
+                        try {
+                            response.discardRemaining()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Ignore bodies of redirect responses; execute() releases the response.
+                        }
+                        RequestAttempt.Redirect(status, location)
+                    } else {
+                        val bytesResult: MemosResult<ByteArray> = if (maxResponseBytes != null) {
+                            readLimitedBytes(response, maxResponseBytes)
+                        } else {
+                            MemosResult.Success(response.readRawBytes())
+                        }
+                        when (bytesResult) {
+                            is MemosResult.Success -> RequestAttempt.Response(status, bytesResult.value)
+                            else -> RequestAttempt.Failure(bytesResult)
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -491,92 +519,75 @@ class MemosApiClient(
                 return classifyTransportFailure(e)
             }
 
-            val status = response.status.value
-            if (status in REDIRECT_STATUSES) {
-                val location = response.headers[HttpHeaders.Location]
-                try {
-                    response.discardRemaining()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Ignore bodies of redirect responses; the connection is released by the engine.
-                }
-                if (location.isNullOrBlank()) {
-                    return MemosResult.ServerError(status, "服务器返回了无效的重定向")
-                }
-                val resolved = resolveRedirectUrl(url, location)
-                    ?: return MemosResult.ServerError(status, "服务器返回了无法解析的重定向地址")
-                if (!allowCrossOriginRedirects) {
-                    if (!isSameOrigin(resolved, baseUrl)) {
-                        val origin = parseOrigin(resolved)
-                            ?: return MemosResult.ServerError(status, "服务器返回了无法解析的重定向地址")
-                        return MemosResult.CrossOriginRedirect(
-                            targetOrigin = origin.formatted(),
-                            targetUrl = resolved,
-                        )
+            when (attempt) {
+                is RequestAttempt.Failure -> return errorResultFrom(attempt.result)
+                is RequestAttempt.Redirect -> {
+                    val status = attempt.status
+                    val location = attempt.location
+                    if (location.isNullOrBlank()) {
+                        return MemosResult.ServerError(status, "服务器返回了无效的重定向")
                     }
-                    if (currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head) {
-                        // Never replay write bodies or turn writes into GET requests on redirect.
-                        return MemosResult.ServerError(status, "写请求收到重定向响应（HTTP $status）")
+                    val resolved = resolveRedirectUrl(url, location)
+                        ?: return MemosResult.ServerError(status, "服务器返回了无法解析的重定向地址")
+                    if (!allowCrossOriginRedirects) {
+                        if (!isSameOrigin(resolved, baseUrl)) {
+                            val origin = parseOrigin(resolved)
+                                ?: return MemosResult.ServerError(status, "服务器返回了无法解析的重定向地址")
+                            return MemosResult.CrossOriginRedirect(
+                                targetOrigin = origin.formatted(),
+                                targetUrl = resolved,
+                            )
+                        }
+                        if (currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head) {
+                            // Never replay write bodies or turn writes into GET requests on redirect.
+                            return MemosResult.ServerError(status, "写请求收到重定向响应（HTTP $status）")
+                        }
+                    }
+                    redirectCount++
+                    if (redirectCount > MAX_REDIRECTS) {
+                        return MemosResult.NetworkUnavailable("重定向次数过多")
+                    }
+                    url = resolved
+                }
+                is RequestAttempt.Response -> {
+                    val status = attempt.status
+                    val bytes = attempt.bytes
+                    return when {
+                        status == 401 || status == 403 -> {
+                            val (message, code) = parseApiError(bytes.decodeToString())
+                            MemosResult.Unauthorized(
+                                statusCode = status,
+                                message = sanitize(message) ?: "访问令牌无效或已过期",
+                                code = code,
+                            )
+                        }
+                        status >= 400 -> {
+                            val (message, code) = parseApiError(bytes.decodeToString())
+                            MemosResult.ServerError(
+                                statusCode = status,
+                                message = sanitize(message) ?: "服务器返回错误（HTTP $status）",
+                                code = code,
+                            )
+                        }
+                        status in 200..299 -> MemosResult.Success(RawResponse(status, bytes))
+                        else -> MemosResult.ServerError(status, "服务器返回了未预期的状态码（HTTP $status）")
                     }
                 }
-                redirectCount++
-                if (redirectCount > MAX_REDIRECTS) {
-                    return MemosResult.NetworkUnavailable("重定向次数过多")
-                }
-                url = resolved
-                continue
-            }
-
-            val bytesResult: MemosResult<ByteArray> = try {
-                if (maxResponseBytes != null) {
-                    readLimitedBytes(response, maxResponseBytes)
-                } else {
-                    MemosResult.Success(response.readRawBytes())
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return classifyTransportFailure(e)
-            }
-            val bytes = when (bytesResult) {
-                is MemosResult.Success -> bytesResult.value
-                else -> return errorResultFrom(bytesResult)
-            }
-
-            return when {
-                status == 401 || status == 403 -> {
-                    val (message, code) = parseApiError(bytes.decodeToString())
-                    MemosResult.Unauthorized(
-                        statusCode = status,
-                        message = sanitize(message) ?: "访问令牌无效或已过期",
-                        code = code,
-                    )
-                }
-                status >= 400 -> {
-                    val (message, code) = parseApiError(bytes.decodeToString())
-                    MemosResult.ServerError(
-                        statusCode = status,
-                        message = sanitize(message) ?: "服务器返回错误（HTTP $status）",
-                        code = code,
-                    )
-                }
-                status in 200..299 -> MemosResult.Success(RawResponse(status, bytes))
-                else -> MemosResult.ServerError(status, "服务器返回了未预期的状态码（HTTP $status）")
             }
         }
     }
 
-    private fun isRetryableTransportFailure(error: Throwable): Boolean =
-        error is IOException ||
-            error is HttpRequestTimeoutException ||
-            error is ConnectTimeoutException
-
-    private fun classifyTransportFailure(error: Throwable): MemosResult<Nothing> = when {
+    private fun isTimeoutFailure(error: Throwable): Boolean =
         error is HttpRequestTimeoutException ||
             error is ConnectTimeoutException ||
             error is SocketTimeoutException ||
-            (error is InterruptedIOException && error.message?.contains("timeout", ignoreCase = true) == true) ->
+            (error is InterruptedIOException && error.message?.contains("timeout", ignoreCase = true) == true)
+
+    private fun isRetryableTransportFailure(error: Throwable): Boolean =
+        !isTimeoutFailure(error) && error is IOException
+
+    private fun classifyTransportFailure(error: Throwable): MemosResult<Nothing> = when {
+        isTimeoutFailure(error) ->
             MemosResult.Timeout(sanitize(error.message) ?: "连接服务器超时")
         error is IOException ->
             MemosResult.NetworkUnavailable(sanitize(error.message) ?: "无法连接到服务器")
@@ -676,9 +687,16 @@ class MemosApiClient(
 
     private data class RawResponse(val status: Int, val bytes: ByteArray)
 
+    private sealed interface RequestAttempt {
+        data class Redirect(val status: Int, val location: String?) : RequestAttempt
+        data class Response(val status: Int, val bytes: ByteArray) : RequestAttempt
+        data class Failure(val result: MemosResult<*>) : RequestAttempt
+    }
+
     companion object {
         private const val MAX_REDIRECTS = 5
         private const val MAX_GET_RETRIES = 1
+        const val MAX_SYNC_PAGES = 200
         const val MAX_DOWNLOAD_BYTES = 16L * 1024L * 1024L
         private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
         private val AUTH_HEADER_PATTERN = Regex("(?i)(authorization\\s*[:=]\\s*)?bearer\\s+[^\\s,;]+")

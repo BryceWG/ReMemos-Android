@@ -1,0 +1,110 @@
+package com.brycewg.rememos.data.local
+
+import androidx.room3.migration.Migration
+import androidx.sqlite.SQLiteConnection
+
+/**
+ * v1 -> v2:
+ * - bind memos and pending_ops to an account key (composite primary key for memos)
+ * - add sync_metadata for per-account last sync time
+ *
+ * Legacy v1 rows (none in practice; Phase 1.1 never opened Room) are kept under an empty
+ * account key so they cannot appear for any real account.
+ */
+val MIGRATION_1_2: Migration = Migration(1, 2) { connection ->
+    connection.execSql(
+        """
+        CREATE TABLE IF NOT EXISTS `memos_new` (
+            `accountKey` TEXT NOT NULL,
+            `name` TEXT NOT NULL,
+            `creator` TEXT NOT NULL,
+            `uid` TEXT NOT NULL,
+            `state` TEXT NOT NULL,
+            `content` TEXT NOT NULL,
+            `visibility` TEXT NOT NULL,
+            `pinned` INTEGER NOT NULL,
+            `tagsJson` TEXT NOT NULL,
+            `attachmentsJson` TEXT NOT NULL,
+            `createTimeEpochMs` INTEGER NOT NULL,
+            `updateTimeEpochMs` INTEGER NOT NULL,
+            `displayTimeEpochMs` INTEGER NOT NULL,
+            `syncStatus` TEXT NOT NULL,
+            PRIMARY KEY(`accountKey`, `name`)
+        )
+        """.trimIndent(),
+    )
+    connection.execSql(
+        """
+        INSERT INTO `memos_new` (
+            `accountKey`, `name`, `creator`, `uid`, `state`, `content`, `visibility`, `pinned`,
+            `tagsJson`, `attachmentsJson`, `createTimeEpochMs`, `updateTimeEpochMs`,
+            `displayTimeEpochMs`, `syncStatus`
+        )
+        SELECT
+            '', `name`, '', `uid`, `state`, `content`, `visibility`, `pinned`,
+            `tagsJson`, `attachmentsJson`, `createTimeEpochMs`, `updateTimeEpochMs`,
+            `displayTimeEpochMs`, `syncStatus`
+        FROM `memos`
+        """.trimIndent(),
+    )
+    connection.execSql("DROP TABLE `memos`")
+    connection.execSql("ALTER TABLE `memos_new` RENAME TO `memos`")
+    connection.execSql(
+        "CREATE INDEX IF NOT EXISTS `index_memos_accountKey_state_pinned_displayTimeEpochMs` " +
+            "ON `memos` (`accountKey`, `state`, `pinned`, `displayTimeEpochMs`)",
+    )
+
+    connection.execSql(
+        """
+        CREATE TABLE IF NOT EXISTS `pending_ops_new` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `accountKey` TEXT NOT NULL,
+            `targetMemoName` TEXT NOT NULL,
+            `opType` TEXT NOT NULL,
+            `payloadJson` TEXT NOT NULL,
+            `createdAtMs` INTEGER NOT NULL,
+            `retryCount` INTEGER NOT NULL,
+            `lastError` TEXT
+        )
+        """.trimIndent(),
+    )
+    connection.execSql(
+        """
+        INSERT INTO `pending_ops_new` (
+            `id`, `accountKey`, `targetMemoName`, `opType`, `payloadJson`,
+            `createdAtMs`, `retryCount`, `lastError`
+        )
+        SELECT
+            `id`, '', `targetMemoName`, `opType`, `payloadJson`,
+            `createdAtMs`, `retryCount`, `lastError`
+        FROM `pending_ops`
+        """.trimIndent(),
+    )
+    connection.execSql("DROP TABLE `pending_ops`")
+    connection.execSql("ALTER TABLE `pending_ops_new` RENAME TO `pending_ops`")
+    connection.execSql(
+        "CREATE INDEX IF NOT EXISTS `index_pending_ops_accountKey_targetMemoName` " +
+            "ON `pending_ops` (`accountKey`, `targetMemoName`)",
+    )
+
+    connection.execSql(
+        """
+        CREATE TABLE IF NOT EXISTS `sync_metadata` (
+            `accountKey` TEXT NOT NULL,
+            `lastSyncedAtEpochMs` INTEGER NOT NULL,
+            PRIMARY KEY(`accountKey`)
+        )
+        """.trimIndent(),
+    )
+}
+
+fun rememosDatabaseMigrations(): Array<Migration> = arrayOf(MIGRATION_1_2)
+
+private fun SQLiteConnection.execSql(sql: String) {
+    val statement = prepare(sql)
+    try {
+        statement.step()
+    } finally {
+        statement.close()
+    }
+}

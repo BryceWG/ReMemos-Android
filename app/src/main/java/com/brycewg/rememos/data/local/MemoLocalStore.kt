@@ -1,0 +1,108 @@
+package com.brycewg.rememos.data.local
+
+import androidx.room3.withWriteTransaction
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+/** Pure sync merge plan used inside the Room write transaction and by unit tests. */
+data class FullSyncPlan(
+    val upserts: List<MemoEntity>,
+    val deleteNames: List<String>,
+    val protectedNames: Set<String>,
+)
+
+/**
+ * Plans a full pull replacement. Notes with pending local operations win over remote data:
+ * they are neither overwritten nor deleted.
+ */
+fun planFullSync(
+    existingNames: Set<String>,
+    incoming: List<MemoEntity>,
+    pendingNames: Set<String>,
+): FullSyncPlan {
+    val incomingByName = LinkedHashMap<String, MemoEntity>()
+    for (memo in incoming) incomingByName[memo.name] = memo
+    val upserts = incomingByName.values.filter { it.name !in pendingNames }
+    val deleteNames = existingNames.filter { it !in incomingByName && it !in pendingNames }
+    val protectedNames = (incomingByName.keys + existingNames).filter { it in pendingNames }.toSet()
+    return FullSyncPlan(upserts = upserts, deleteNames = deleteNames, protectedNames = protectedNames)
+}
+
+/** Local memo storage contract used by sync and UI. */
+interface MemoLocalStore {
+    fun observeTimeline(accountKey: String, limit: Int): Flow<List<MemoEntity>>
+
+    fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?>
+
+    fun observeLastSyncedAt(accountKey: String): Flow<Long?>
+
+    /**
+     * Atomically replaces the account's synced rows after both NORMAL and ARCHIVED pulls
+     * succeeded. Must re-check pending_ops inside the transaction.
+     */
+    suspend fun applyFullSync(
+        accountKey: String,
+        normal: List<MemoEntity>,
+        archived: List<MemoEntity>,
+        syncedAtEpochMs: Long,
+    )
+
+    /** Deletes every account's memos, pending operations and sync metadata. */
+    suspend fun clearAllData()
+}
+
+class RoomMemoLocalStore(
+    private val database: ReMemosDatabase,
+) : MemoLocalStore {
+    private val memoDao = database.memoDao()
+    private val pendingOpDao = database.pendingOpDao()
+
+    override fun observeTimeline(accountKey: String, limit: Int): Flow<List<MemoEntity>> =
+        memoDao.observeTimeline(accountKey, limit)
+
+    override fun observeMemo(accountKey: String, name: String): Flow<MemoEntity?> =
+        memoDao.observeMemo(accountKey, name)
+
+    override fun observeLastSyncedAt(accountKey: String): Flow<Long?> =
+        memoDao.observeSyncMetadata(accountKey).map { it?.lastSyncedAtEpochMs }
+
+    override suspend fun applyFullSync(
+        accountKey: String,
+        normal: List<MemoEntity>,
+        archived: List<MemoEntity>,
+        syncedAtEpochMs: Long,
+    ) {
+        database.withWriteTransaction {
+            val existingNames = memoDao.getNamesForAccount(accountKey).toSet()
+            val pendingNames = pendingOpDao.getTargetMemoNames(accountKey).toSet()
+            val incoming = (normal + archived).map { memo ->
+                memo.copy(accountKey = accountKey, syncStatus = SYNC_STATUS_SYNCED)
+            }
+            val plan = planFullSync(existingNames, incoming, pendingNames)
+            if (plan.upserts.isNotEmpty()) {
+                memoDao.upsertAll(plan.upserts)
+            }
+            if (plan.deleteNames.isNotEmpty()) {
+                plan.deleteNames.chunked(DELETE_BATCH_SIZE).forEach { batch ->
+                    memoDao.deleteByNames(accountKey, batch)
+                }
+            }
+            memoDao.upsertSyncMetadata(
+                SyncMetadataEntity(accountKey = accountKey, lastSyncedAtEpochMs = syncedAtEpochMs),
+            )
+        }
+    }
+
+    override suspend fun clearAllData() {
+        database.withWriteTransaction {
+            pendingOpDao.deleteAll()
+            memoDao.deleteAll()
+            memoDao.deleteAllSyncMetadata()
+        }
+    }
+
+    companion object {
+        const val SYNC_STATUS_SYNCED = "SYNCED"
+        const val DELETE_BATCH_SIZE = 500
+    }
+}

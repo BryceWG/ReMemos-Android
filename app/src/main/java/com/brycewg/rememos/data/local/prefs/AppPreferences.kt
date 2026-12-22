@@ -94,6 +94,8 @@ class AppPreferences(
 
     /**
      * Atomically persists account metadata and the encrypted PAT in a single DataStore edit.
+     * A successful login also clears any pending local-data cleanup marker because login clears
+     * local memo data before committing the new session.
      * Callers should run the commit inside `NonCancellable` once it starts.
      */
     suspend fun saveSession(account: AccountInfo, encryptedPat: String) {
@@ -104,17 +106,46 @@ class AppPreferences(
             prefs[KEY_DISPLAY_NAME] = account.displayName
             prefs[KEY_USER_NAME] = account.name
             prefs[SecureVault.PAT_CIPHERTEXT_KEY] = encryptedPat
+            prefs.remove(KEY_LOCAL_DATA_CLEANUP_PENDING)
         }
     }
 
-    /** Atomically clears both account metadata and the encrypted PAT in a single DataStore edit. */
-    suspend fun clearSession() {
+    /**
+     * Atomically clears account metadata and the encrypted PAT. When [dataCleanupPending] is
+     * non-null the local memo cleanup marker is written/cleared in the same edit; null preserves
+     * any existing marker (used when restoring a missing session so a failed logout cleanup can
+     * still be detected and completed before the next login).
+     */
+    suspend fun clearSession(dataCleanupPending: Boolean? = null) {
         dataStore.edit { prefs ->
             prefs.remove(KEY_SERVER_URL)
             prefs.remove(KEY_USERNAME)
             prefs.remove(KEY_DISPLAY_NAME)
             prefs.remove(KEY_USER_NAME)
             prefs.remove(SecureVault.PAT_CIPHERTEXT_KEY)
+            when (dataCleanupPending) {
+                true -> prefs[KEY_LOCAL_DATA_CLEANUP_PENDING] = true
+                false -> prefs.remove(KEY_LOCAL_DATA_CLEANUP_PENDING)
+                null -> Unit
+            }
+        }
+    }
+
+    suspend fun isLocalDataCleanupPending(): Boolean = try {
+        dataStore.data.first()[KEY_LOCAL_DATA_CLEANUP_PENDING] ?: false
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
+    suspend fun setLocalDataCleanupPending(pending: Boolean) {
+        dataStore.edit { prefs ->
+            if (pending) {
+                prefs[KEY_LOCAL_DATA_CLEANUP_PENDING] = true
+            } else {
+                prefs.remove(KEY_LOCAL_DATA_CLEANUP_PENDING)
+            }
         }
     }
 
@@ -135,5 +166,7 @@ class AppPreferences(
         val KEY_USERNAME = stringPreferencesKey(KEY_USERNAME_NAME)
         val KEY_DISPLAY_NAME = stringPreferencesKey(KEY_DISPLAY_NAME_NAME)
         val KEY_USER_NAME = stringPreferencesKey(KEY_USER_NAME_NAME)
+        internal val KEY_LOCAL_DATA_CLEANUP_PENDING_NAME = "local_data_cleanup_pending"
+        internal val KEY_LOCAL_DATA_CLEANUP_PENDING = booleanPreferencesKey(KEY_LOCAL_DATA_CLEANUP_PENDING_NAME)
     }
 }
