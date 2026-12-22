@@ -16,8 +16,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +51,7 @@ fun DetailPage(
     accountKey: String,
     name: String,
     baseUrl: String,
+    currentUserResource: String,
     localStore: MemoLocalStore,
     taskToggleService: MemoTaskToggleService,
     clientProvider: () -> MemosApiClient?,
@@ -60,6 +63,7 @@ fun DetailPage(
             accountKey = accountKey,
             name = name,
             baseUrl = baseUrl,
+            currentUserResource = currentUserResource,
             localStore = localStore,
             taskToggleService = taskToggleService,
             clientProvider = clientProvider,
@@ -67,7 +71,12 @@ fun DetailPage(
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var lightbox by remember { mutableStateOf<Pair<List<MemoAttachmentUiModel>, Int>?>(null) }
+    var lightboxOpen by rememberSaveable { mutableStateOf(false) }
+    var lightboxIndex by rememberSaveable { mutableIntStateOf(0) }
+    val loadedMemo = (state as? DetailUiState.Loaded)?.memo
+    val lightboxImages = remember(loadedMemo?.attachments) {
+        loadedMemo?.attachments?.filter { it.isImage }.orEmpty()
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.userMessages.collect { message ->
@@ -114,17 +123,20 @@ fun DetailPage(
                 is DetailUiState.Loaded -> DetailContent(
                     memo = current.memo,
                     onTaskClick = viewModel::toggleTask,
-                    onOpenImage = { images, index -> lightbox = images to index },
+                    onOpenImage = { _, index ->
+                        lightboxIndex = index
+                        lightboxOpen = true
+                    },
                 )
             }
         }
     }
 
-    lightbox?.let { (images, index) ->
+    if (lightboxOpen && lightboxImages.isNotEmpty()) {
         ImageLightbox(
-            images = images,
-            initialIndex = index,
-            onDismiss = { lightbox = null },
+            images = lightboxImages,
+            initialIndex = lightboxIndex,
+            onDismiss = { lightboxOpen = false },
         )
     }
 }
@@ -168,6 +180,7 @@ private fun DetailContent(
                 updateTimeEpochMs = memo.updateTimeEpochMs,
                 onTaskClick = onTaskClick,
                 modifier = Modifier.fillMaxWidth(),
+                tasksEnabled = memo.canEditTasks,
             )
         }
     }

@@ -35,11 +35,15 @@ data class MemoUiModel(
     val updateTimeEpochMs: Long,
     val displayTimeEpochMs: Long,
     val syncStatus: String,
+    val canEditTasks: Boolean,
 ) {
     val attachmentCount: Int get() = attachments.size
 }
 
-fun MemoEntity.toUiModel(baseUrl: String = accountKey.substringBeforeLast('|')): MemoUiModel {
+fun MemoEntity.toUiModel(
+    baseUrl: String = accountKey.substringBeforeLast('|'),
+    currentUserResource: String = accountKey.substringAfterLast('|'),
+): MemoUiModel {
     val explicitTags = try {
         memosJson.decodeFromString(ListSerializer(String.serializer()), tagsJson)
     } catch (_: Exception) {
@@ -74,6 +78,8 @@ fun MemoEntity.toUiModel(baseUrl: String = accountKey.substringBeforeLast('|')):
         updateTimeEpochMs = updateTimeEpochMs,
         displayTimeEpochMs = displayTimeEpochMs,
         syncStatus = syncStatus,
+        canEditTasks = currentUserResource.isBlank() ||
+            creator.trim() == currentUserResource.trim(),
     )
 }
 

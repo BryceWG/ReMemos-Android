@@ -70,6 +70,54 @@ class TaskTogglerTest {
     }
 
     @Test
+    fun nestedFencesTrackOpeningCharacterAndLength() {
+        val content = listOf(
+            "````md",
+            "```",
+            "- [ ] inside backtick fence",
+            "```",
+            "````",
+            "- [ ] real one",
+            "```",
+            "~~~",
+            "- [ ] inside tilde nested in backticks",
+            "~~~",
+            "```",
+            "- [x] real two",
+        ).joinToString("\n")
+
+        assertEquals(
+            listOf(6 to false, 12 to true),
+            extractTaskLines(content).map { it.lineNumber to it.checked },
+        )
+        val toggled = toggleTaskLine(content, 6, true)
+        assertEquals(
+            listOf(6 to true, 12 to true),
+            extractTaskLines(toggled).map { it.lineNumber to it.checked },
+        )
+        assertEquals(content, toggleTaskLine(content, 3, true))
+        assertEquals(content, toggleTaskLine(content, 9, true))
+    }
+
+    @Test
+    fun closingFenceMustMatchOpeningCharacterAndMinimumLength() {
+        val content = listOf(
+            "````",
+            "```",
+            "~~~~",
+            "- [ ] still inside",
+            "````",
+            "- [ ] outside",
+        ).joinToString("\n")
+        assertEquals(listOf(6 to false), extractTaskLines(content).map { it.lineNumber to it.checked })
+        assertEquals(content, toggleTaskLine(content, 4, true))
+        assertEquals(
+            listOf(6 to true),
+            extractTaskLines(toggleTaskLine(content, 6, true)).map { it.lineNumber to it.checked },
+        )
+    }
+
+    @Test
     fun outOfRangeLineIsNoOp() {
         val content = "- [ ] only"
         assertEquals(content, toggleTaskLine(content, 0, true))

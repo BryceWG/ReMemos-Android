@@ -55,6 +55,7 @@ private class MemoryMemoStore : MemoLocalStore {
     var clearCalls = 0
     var failApply = false
     var failClear = false
+    var beforeProtectedNames: (() -> Unit)? = null
 
     fun seed(memo: MemoEntity) {
         memos[key(memo.accountKey, memo.name)] = memo
@@ -113,20 +114,29 @@ private class MemoryMemoStore : MemoLocalStore {
         version.value++
     }
 
+    override suspend fun clearStaleContentOps(
+        accountKey: String,
+        activeNames: () -> Set<String>,
+    ) {
+        val active = activeNames()
+        pending[accountKey]?.removeAll { it !in active }
+    }
+
     override suspend fun applyFullSync(
         accountKey: String,
         normal: List<MemoEntity>,
         archived: List<MemoEntity>,
         syncedAtEpochMs: Long,
-        protectedNames: Set<String>,
+        protectedNames: () -> Set<String>,
     ) {
         applyCalls++
         if (failApply) throw IOException("disk full")
+        beforeProtectedNames?.invoke()
         val existing = memos.values.filter { it.accountKey == accountKey }.map { it.name }.toSet()
         val plan: FullSyncPlan = planFullSync(
             existingNames = existing,
             incoming = (normal + archived).map { it.copy(accountKey = accountKey, syncStatus = "SYNCED") },
-            pendingNames = pending[accountKey].orEmpty() + protectedNames,
+            pendingNames = pending[accountKey].orEmpty() + protectedNames(),
         )
         for (memo in plan.upserts) memos[key(accountKey, memo.name)] = memo
         for (name in plan.deleteNames) memos.remove(key(accountKey, name))
@@ -457,12 +467,44 @@ class MemoSyncManagerTest {
         }
         val scope = newScope()
         try {
-            val manager = MemoSyncManager(store, scope)
+            val tracker = MemoMutationTracker()
+            tracker.beginMutation(accountKey, "memos/a")
+            tracker.beginMutation(accountKey, "memos/b")
+            val manager = MemoSyncManager(store, scope, tracker)
             manager.requestSync(account, client)
             assertNull(awaitIdle(manager).failure)
             assertEquals("local pending edit", store.memos.values.first { it.name == "memos/a" }.content)
             assertEquals("local pending delete", store.memos.values.first { it.name == "memos/b" }.content)
             assertEquals("remote new", store.memos.values.first { it.name == "memos/c" }.content)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun staleUpdateOpAfterProcessRestartIsClearedAndServerRestoresMemo() = runBlocking {
+        val store = MemoryMemoStore()
+        store.seed(memoEntity("memos/a", content = "- [ ] server old"))
+        store.setOptimisticContent(accountKey, "memos/a", "- [x] optimistic before kill", 500L)
+        assertEquals(setOf("memos/a"), store.pending[accountKey])
+
+        val client = client { request ->
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(authMeBody)
+                request.url.parameters["state"] == "NORMAL" -> jsonResponse(
+                    """{"memos":[{"name":"memos/a","content":"- [ ] server old","createTime":"2026-12-22T10:00:00Z"}],"nextPageToken":""}""",
+                )
+                else -> jsonResponse("""{"memos":[]}""")
+            }
+        }
+        val scope = newScope()
+        try {
+            // Fresh tracker simulates a restarted process with no in-progress mutation.
+            val manager = MemoSyncManager(store, scope, MemoMutationTracker())
+            manager.requestSync(account, client)
+            assertNull(awaitIdle(manager).failure)
+            assertEquals("- [ ] server old", store.memos.values.first { it.name == "memos/a" }.content)
+            assertEquals(emptySet<String>(), store.pending[accountKey].orEmpty())
         } finally {
             scope.cancel()
         }
@@ -794,6 +836,33 @@ class MemoSyncManagerTest {
             store.seed(memoEntity("memos/a", content = "local new"))
             tracker.bump(accountKey, "memos/a")
             release.complete(Unit)
+            assertNull(awaitIdle(manager).failure)
+            assertEquals("local new", store.memos.values.first { it.name == "memos/a" }.content)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun protectedNamesAreEvaluatedInsideApplyTransaction() = runBlocking {
+        val store = MemoryMemoStore()
+        store.seed(memoEntity("memos/a", content = "local new"))
+        val tracker = MemoMutationTracker()
+        // Simulate a mutation that bumps between sync fetch completion and the apply step.
+        store.beforeProtectedNames = { tracker.bump(accountKey, "memos/a") }
+        val client = client { request ->
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(authMeBody)
+                request.url.parameters["state"] == "NORMAL" -> jsonResponse(
+                    """{"memos":[{"name":"memos/a","content":"remote old"}],"nextPageToken":""}""",
+                )
+                else -> jsonResponse("""{"memos":[]}""")
+            }
+        }
+        val scope = newScope()
+        try {
+            val manager = MemoSyncManager(store, scope, tracker)
+            manager.requestSync(account, client)
             assertNull(awaitIdle(manager).failure)
             assertEquals("local new", store.memos.values.first { it.name == "memos/a" }.content)
         } finally {

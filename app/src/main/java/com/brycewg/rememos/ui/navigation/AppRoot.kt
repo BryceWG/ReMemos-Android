@@ -16,6 +16,7 @@ import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.domain.model.accountKey
+import com.brycewg.rememos.domain.model.userResource
 import com.brycewg.rememos.ui.editor.EditorPage
 import com.brycewg.rememos.ui.login.LoginPage
 import com.brycewg.rememos.ui.notes.DetailPage
@@ -131,6 +132,7 @@ fun AppRoot(
                     accountKey = account.accountKey(),
                     name = route.name,
                     baseUrl = account.serverUrl,
+                    currentUserResource = account.userResource(),
                     localStore = memoLocalStore,
                     taskToggleService = taskToggleService,
                     clientProvider = { accountRepository.currentClient() },

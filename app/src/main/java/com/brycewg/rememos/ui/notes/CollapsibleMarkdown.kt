@@ -41,6 +41,7 @@ fun CollapsibleMarkdown(
     onToggleExpanded: () -> Unit,
     onTaskClick: (line: Int, checked: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    tasksEnabled: Boolean = true,
     maxCollapsedHeight: Dp = DEFAULT_COLLAPSE_HEIGHT_DP.dp,
 ) {
     val density = LocalDensity.current
@@ -60,6 +61,7 @@ fun CollapsibleMarkdown(
                 updateTimeEpochMs = updateTimeEpochMs,
                 onTaskClick = onTaskClick,
                 modifier = Modifier.fillMaxWidth(),
+                tasksEnabled = tasksEnabled,
             )
         }.map {
             it.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity))

@@ -8,15 +8,14 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
-import com.brycewg.rememos.data.repository.TaskToggleOutcome
+import com.brycewg.rememos.data.repository.taskToggleMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -32,6 +31,7 @@ class DetailViewModel(
     private val accountKey: String,
     private val name: String,
     baseUrl: String,
+    currentUserResource: String,
     localStore: MemoLocalStore,
     private val taskToggleService: MemoTaskToggleService,
     private val clientProvider: () -> MemosApiClient?,
@@ -42,7 +42,7 @@ class DetailViewModel(
             if (entity == null) {
                 DetailUiState.Deleted
             } else {
-                DetailUiState.Loaded(entity.toUiModel(baseUrl))
+                DetailUiState.Loaded(entity.toUiModel(baseUrl, currentUserResource))
             }
         }
         .flowOn(Dispatchers.Default)
@@ -55,15 +55,19 @@ class DetailViewModel(
     private val _userMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val userMessages: SharedFlow<String> = _userMessages.asSharedFlow()
 
+    init {
+        viewModelScope.launch {
+            taskToggleService.outcomes
+                .filter { it.accountKey == accountKey && it.name == name }
+                .collect { event ->
+                    taskToggleMessage(event.outcome)?.let { _userMessages.tryEmit(it) }
+                }
+        }
+    }
+
     fun toggleTask(line: Int, checked: Boolean) {
         val client = clientProvider() ?: return
-        viewModelScope.launch {
-            when (val outcome = taskToggleService.toggleTask(accountKey, name, line, checked, client)) {
-                TaskToggleOutcome.Conflict -> _userMessages.tryEmit("笔记已在别处修改，已刷新为最新内容，请重试")
-                is TaskToggleOutcome.Failure -> _userMessages.tryEmit(outcome.message)
-                else -> Unit
-            }
-        }
+        taskToggleService.submitToggle(accountKey, name, line, checked, client)
     }
 
     companion object {
@@ -71,6 +75,7 @@ class DetailViewModel(
             accountKey: String,
             name: String,
             baseUrl: String,
+            currentUserResource: String,
             localStore: MemoLocalStore,
             taskToggleService: MemoTaskToggleService,
             clientProvider: () -> MemosApiClient?,
@@ -80,6 +85,7 @@ class DetailViewModel(
                     accountKey = accountKey,
                     name = name,
                     baseUrl = baseUrl,
+                    currentUserResource = currentUserResource,
                     localStore = localStore,
                     taskToggleService = taskToggleService,
                     clientProvider = clientProvider,

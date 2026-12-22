@@ -13,9 +13,10 @@ import com.brycewg.rememos.data.remote.memos.MemosApiClient
 import com.brycewg.rememos.data.repository.MemoSyncManager
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.data.repository.SyncFailure
-import com.brycewg.rememos.data.repository.TaskToggleOutcome
+import com.brycewg.rememos.data.repository.taskToggleMessage
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
+import com.brycewg.rememos.domain.model.userResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -67,7 +69,7 @@ class NotesViewModel(
 
     private val timeline = limit
         .flatMapLatest { currentLimit -> localStore.observeTimeline(accountKey, currentLimit) }
-        .map { rows -> rows.map { it.toUiModel(account.serverUrl) } }
+        .map { rows -> rows.map { it.toUiModel(account.serverUrl, account.userResource()) } }
         .flowOn(Dispatchers.Default)
 
     private val lastSyncedAt = localStore.observeLastSyncedAt(accountKey)
@@ -103,6 +105,13 @@ class NotesViewModel(
                     if (!syncing) manualRefresh.value = false
                 }
         }
+        viewModelScope.launch {
+            taskToggleService.outcomes
+                .filter { it.accountKey == accountKey }
+                .collect { event ->
+                    taskToggleMessage(event.outcome)?.let { _userMessages.tryEmit(it) }
+                }
+        }
     }
 
     /** Pull-to-refresh or retry button. Joins an already running sync without starting a second. */
@@ -135,13 +144,9 @@ class NotesViewModel(
 
     fun toggleTask(name: String, line: Int, checked: Boolean) {
         val client = clientProvider() ?: return
-        viewModelScope.launch {
-            when (val outcome = taskToggleService.toggleTask(accountKey, name, line, checked, client)) {
-                TaskToggleOutcome.Conflict -> _userMessages.tryEmit("笔记已在别处修改，已刷新为最新内容，请重试")
-                is TaskToggleOutcome.Failure -> _userMessages.tryEmit(outcome.message)
-                else -> Unit
-            }
-        }
+        // The service runs writes on an application-level scope; this ViewModel only subscribes
+        // to outcomes, so leaving the page does not cancel or roll back an in-flight toggle.
+        taskToggleService.submitToggle(accountKey, name, line, checked, client)
     }
 
     companion object {

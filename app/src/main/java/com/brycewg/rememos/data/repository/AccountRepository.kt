@@ -115,6 +115,7 @@ class AccountRepository(
                 closeClientLocked()
                 apiClient = clientFactory(account.serverUrl, token)
                 imageAuth.update(account.serverUrl, token)
+                sessionData.beginSessionWrites()
                 restoreCompleted = true
                 _authState.value = AuthState.LoggedIn(account)
             }
@@ -194,6 +195,7 @@ class AccountRepository(
                         closeClientLocked()
                         apiClient = client
                         imageAuth.update(account.serverUrl, token)
+                        sessionData.beginSessionWrites()
                         restoreCompleted = true
                         _authState.value = AuthState.LoggedIn(account)
                         handedOff = true
@@ -230,6 +232,7 @@ class AccountRepository(
             throw e
         } catch (_: Exception) {
             // Clearing credentials failed: keep the in-memory session and client so the user can retry.
+            sessionData.beginSessionWrites()
             LogoutResult.StorageError
         }
     }

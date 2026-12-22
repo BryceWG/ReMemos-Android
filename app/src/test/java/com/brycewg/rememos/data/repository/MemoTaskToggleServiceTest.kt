@@ -1,5 +1,6 @@
 package com.brycewg.rememos.data.repository
 
+import com.brycewg.rememos.data.images.ImageCacheCleaner
 import com.brycewg.rememos.data.local.MemoEntity
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.local.planFullSync
@@ -17,10 +18,15 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,6 +34,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,6 +43,9 @@ import java.io.IOException
 private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
     val memos = linkedMapOf(key(initial.accountKey, initial.name) to initial)
     val pending = mutableMapOf<String, MutableSet<String>>()
+    val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+    var clearCalls = 0
+    var beforeFinalize: (suspend () -> Unit)? = null
     private val version = MutableStateFlow(0)
 
     private fun key(accountKey: String, name: String) = "$accountKey\u0000$name"
@@ -59,6 +69,7 @@ private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
     ): MemoEntity? {
         val current = memos[key(accountKey, name)] ?: return null
         val updated = current.copy(content = content, updateTimeEpochMs = changedAtMs, syncStatus = "PENDING")
+        events += "optimistic"
         memos[key(accountKey, name)] = updated
         pending.getOrPut(accountKey) { mutableSetOf() }.add(name)
         version.value++
@@ -66,9 +77,16 @@ private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
     }
 
     override suspend fun finalizeOptimisticContent(accountKey: String, name: String, entity: MemoEntity) {
+        beforeFinalize?.invoke()
+        events += "finalize"
         memos[key(accountKey, name)] = entity.copy(accountKey = accountKey, syncStatus = "SYNCED")
         pending[accountKey]?.remove(name)
         version.value++
+    }
+
+    override suspend fun clearStaleContentOps(accountKey: String, activeNames: () -> Set<String>) {
+        val active = activeNames()
+        pending[accountKey]?.removeAll { it !in active }
     }
 
     override suspend fun applyFullSync(
@@ -76,13 +94,13 @@ private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
         normal: List<MemoEntity>,
         archived: List<MemoEntity>,
         syncedAtEpochMs: Long,
-        protectedNames: Set<String>,
+        protectedNames: () -> Set<String>,
     ) {
         val existing = memos.values.filter { it.accountKey == accountKey }.map { it.name }.toSet()
         val plan = planFullSync(
             existingNames = existing,
             incoming = (normal + archived).map { it.copy(accountKey = accountKey) },
-            pendingNames = pending[accountKey].orEmpty() + protectedNames,
+            pendingNames = pending[accountKey].orEmpty() + protectedNames(),
         )
         for (memo in plan.upserts) memos[key(accountKey, memo.name)] = memo
         for (name in plan.deleteNames) memos.remove(key(accountKey, name))
@@ -90,6 +108,8 @@ private class TaskTestStore(initial: MemoEntity) : MemoLocalStore {
     }
 
     override suspend fun clearAllData() {
+        clearCalls++
+        events += "clear"
         memos.clear()
         pending.clear()
         version.value++
@@ -271,9 +291,163 @@ class MemoTaskToggleServiceTest {
             normal = listOf(memo("- [ ] one")),
             archived = emptyList(),
             syncedAtEpochMs = 600L,
-            protectedNames = emptySet(),
+            protectedNames = { emptySet() },
         )
         assertEquals("- [x] one", store.getMemo(accountKey, name)?.content)
-        assertNull(null)
+    }
+
+    @Test
+    fun patchTimeoutConfirmedByFollowUpGetIsSuccess() = runBlocking {
+        val store = TaskTestStore(memo("- [ ] one"))
+        var gets = 0
+        var patches = 0
+        val requests = mutableListOf<HttpRequestData>()
+        val client = client(requests) { request ->
+            when (request.method) {
+                HttpMethod.Get -> {
+                    gets++
+                    if (gets == 1) json(memoJson("- [ ] one")) else json(memoJson("- [x] one"))
+                }
+                HttpMethod.Patch -> {
+                    patches++
+                    throw IOException("connection reset")
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoTaskToggleService(store) { 500L }
+        val outcome = service.toggleTask(accountKey, name, 1, true, client)
+        assertEquals(TaskToggleOutcome.Success, outcome)
+        assertEquals(1, patches)
+        assertEquals(2, gets)
+        assertEquals("- [x] one", store.getMemo(accountKey, name)?.content)
+        assertEquals("SYNCED", store.getMemo(accountKey, name)?.syncStatus)
+        assertEquals(emptySet<String>(), store.pending[accountKey].orEmpty())
+    }
+
+    @Test
+    fun unconfirmablePatchOutcomeKeepsOptimisticAndReportsUnknownWithoutRetryingPatch() = runBlocking {
+        val store = TaskTestStore(memo("- [ ] one"))
+        var gets = 0
+        var patches = 0
+        val client = client { request ->
+            when (request.method) {
+                HttpMethod.Get -> {
+                    gets++
+                    if (gets == 1) json(memoJson("- [ ] one")) else throw java.net.SocketTimeoutException("timeout")
+                }
+                HttpMethod.Patch -> {
+                    patches++
+                    throw IOException("connection reset")
+                }
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val service = MemoTaskToggleService(store) { 500L }
+        val outcome = service.toggleTask(accountKey, name, 1, true, client)
+        assertEquals(TaskToggleOutcome.Failure(MemoTaskToggleService.UNKNOWN_RESULT_MESSAGE), outcome)
+        assertEquals(1, patches)
+        assertEquals(2, gets)
+        assertEquals("- [x] one", store.getMemo(accountKey, name)?.content)
+        assertEquals(setOf(name), store.pending[accountKey].orEmpty())
+    }
+
+    @Test
+    fun forbiddenAndUnauthorizedUseDifferentMessages() = runBlocking {
+        for ((status, expected) in listOf(
+            HttpStatusCode.Forbidden to "没有权限修改这条笔记",
+            HttpStatusCode.Unauthorized to "登录已失效，无法更新待办",
+        )) {
+            val store = TaskTestStore(memo("- [ ] one"))
+            val client = client { request ->
+                when (request.method) {
+                    HttpMethod.Get -> json(memoJson("- [ ] one"))
+                    HttpMethod.Patch -> json("""{"message":"denied"}""", status)
+                    else -> error("unexpected ${request.method}")
+                }
+            }
+            val service = MemoTaskToggleService(store) { 500L }
+            val outcome = service.toggleTask(accountKey, name, 1, true, client)
+            assertEquals(TaskToggleOutcome.Failure(expected), outcome)
+            assertEquals("- [ ] one", store.getMemo(accountKey, name)?.content)
+            assertEquals(emptySet<String>(), store.pending[accountKey].orEmpty())
+        }
+    }
+
+    @Test
+    fun submitToggleRunsOnServiceScopeAndPublishesOutcome() = runBlocking {
+        val store = TaskTestStore(memo("- [ ] one"))
+        val service = MemoTaskToggleService(store) { 500L }
+        val client = client { request ->
+            when (request.method) {
+                HttpMethod.Get -> json(memoJson("- [ ] one"))
+                HttpMethod.Patch -> json(memoJson("- [x] one"))
+                else -> error("unexpected ${request.method}")
+            }
+        }
+        val outcomeDeferred = async { withTimeout(2_000) { service.outcomes.first() } }
+        val job = service.submitToggle(accountKey, name, 1, true, client)
+        assertNotNull(job)
+        val event = outcomeDeferred.await()
+        job!!.join()
+        assertEquals(accountKey, event.accountKey)
+        assertEquals(name, event.name)
+        assertEquals(TaskToggleOutcome.Success, event.outcome)
+    }
+
+    @Test
+    fun logoutDisablesNewWritesWaitsForRollbackThenClearsDatabase() = runBlocking {
+        val store = TaskTestStore(memo("- [ ] one"))
+        val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val service = MemoTaskToggleService(store, scope = serviceScope) { 500L }
+            val getStarted = CompletableDeferred<Unit>()
+            val rollbackStarted = CompletableDeferred<Unit>()
+            val rollbackGate = CompletableDeferred<Unit>()
+            store.beforeFinalize = {
+                rollbackStarted.complete(Unit)
+                rollbackGate.await()
+            }
+            val client = client { request ->
+                assertEquals(HttpMethod.Get, request.method)
+                getStarted.complete(Unit)
+                CompletableDeferred<Unit>().await()
+                error("unreachable")
+            }
+            val cleaner = AppSessionDataCleaner(
+                syncManager = MemoSyncManager(store),
+                taskToggleService = service,
+                imageCacheManager = ImageCacheCleaner { },
+            )
+            val job = service.submitToggle(accountKey, name, 1, true, client)
+            assertNotNull(job)
+            withTimeout(2_000) { getStarted.await() }
+
+            val cleanup = async { cleaner.cancelSyncAndClearAll() }
+            withTimeout(2_000) { rollbackStarted.await() }
+            assertEquals(0, store.clearCalls)
+            rollbackGate.complete(Unit)
+            assertTrue(cleanup.await())
+            assertNull(service.submitToggle(accountKey, name, 1, true, client))
+            assertTrue(store.memos.isEmpty())
+            assertTrue(store.pending.isEmpty())
+            val events = store.events.toList()
+            assertTrue(events.contains("finalize"))
+            assertTrue(events.contains("clear"))
+            assertTrue(events.indexOf("finalize") < events.indexOf("clear"))
+
+            cleaner.beginSessionWrites()
+            val nextClient = client { request ->
+                when (request.method) {
+                    HttpMethod.Get -> error("session writes re-enabled")
+                    else -> error("unexpected ${request.method}")
+                }
+            }
+            assertNotNull(service.submitToggle(accountKey, name, 1, true, nextClient)?.also { job2 ->
+                job2.cancel()
+            })
+        } finally {
+            serviceScope.cancel()
+        }
     }
 }

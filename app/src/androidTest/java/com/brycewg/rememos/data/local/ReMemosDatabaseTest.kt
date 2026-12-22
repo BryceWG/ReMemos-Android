@@ -276,6 +276,36 @@ class ReMemosDatabaseTest {
     }
 
     @Test
+    fun clearStaleContentOpsKeepsOnlyActiveMutations() = runBlocking {
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = listOf(
+                memo("memos/active", content = "- [ ] active"),
+                memo("memos/stale", content = "- [ ] stale"),
+            ),
+            archived = emptyList(),
+            syncedAtEpochMs = 100L,
+        )
+        store.setOptimisticContent(accountKey, "memos/active", "- [x] active", 200L)
+        store.setOptimisticContent(accountKey, "memos/stale", "- [x] stale", 200L)
+
+        var activeReads = 0
+        store.clearStaleContentOps(accountKey) {
+            activeReads++
+            setOf("memos/active")
+        }
+        assertEquals(1, activeReads)
+        assertEquals(
+            "UPDATE_CONTENT",
+            database.pendingOpDao().getByTargetAndType(accountKey, "memos/active", "UPDATE_CONTENT")?.opType,
+        )
+        assertEquals(
+            null,
+            database.pendingOpDao().getByTargetAndType(accountKey, "memos/stale", "UPDATE_CONTENT"),
+        )
+    }
+
+    @Test
     fun applyFullSyncDeletesMoreThan500MissingRowsInBatches() = runBlocking {
         database.memoDao().upsertAll((1..600).map { memo("memos/bulk-$it") })
         store.applyFullSync(

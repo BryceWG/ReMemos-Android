@@ -31,20 +31,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import coil3.size.Scale
 import com.brycewg.rememos.R
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -135,7 +140,6 @@ private fun RemoteImageTile(
     val request = remember(attachment.url) {
         ImageRequest.Builder(context)
             .data(attachment.url)
-            .size(320, 320)
             .build()
     }
     Box(
@@ -247,27 +251,64 @@ fun ImageLightbox(
     }
 }
 
+const val LIGHTBOX_MAX_SIDE_PX = 4096
+private const val LIGHTBOX_MAX_ZOOM = 5f
+
+internal fun clampLightboxOffset(
+    offset: Offset,
+    scale: Float,
+    container: IntSize,
+    image: Size,
+): Offset {
+    if (scale <= 1f || container.width <= 0 || container.height <= 0 ||
+        image.width <= 0f || image.height <= 0f
+    ) {
+        return Offset.Zero
+    }
+    val fitScale = minOf(container.width / image.width, container.height / image.height)
+    val displayedWidth = image.width * fitScale * scale
+    val displayedHeight = image.height * fitScale * scale
+    val maxX = ((displayedWidth - container.width) / 2f).coerceAtLeast(0f)
+    val maxY = ((displayedHeight - container.height) / 2f).coerceAtLeast(0f)
+    return Offset(
+        x = offset.x.coerceIn(-maxX, maxX),
+        y = offset.y.coerceIn(-maxY, maxY),
+    )
+}
+
 @Composable
 private fun ZoomableLightboxImage(attachment: MemoAttachmentUiModel) {
     val context = LocalPlatformContext.current
-    val screenWidth = LocalConfiguration.current.screenWidthDp
-    val screenHeight = LocalConfiguration.current.screenHeightDp
+    val configuration = LocalConfiguration.current
     val density = LocalDensity.current
-    val request = remember(attachment.url) {
-        ImageRequest.Builder(context)
-            .data(attachment.url)
-            .size(
-                (screenWidth * density.density).toInt().coerceAtLeast(1),
-                (screenHeight * density.density).toInt().coerceAtLeast(1),
-            )
-            .build()
-    }
+    val screenWidthPx = with(density) {
+        configuration.screenWidthDp.dp.roundToPx()
+    }.coerceAtLeast(1)
+    val screenHeightPx = with(density) {
+        configuration.screenHeightDp.dp.roundToPx()
+    }.coerceAtLeast(1)
     var scale by remember(attachment.url) { mutableFloatStateOf(1f) }
     var offset by remember(attachment.url) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember(attachment.url) { mutableStateOf(IntSize.Zero) }
+    var imageSize by remember(attachment.url) { mutableStateOf(Size.Zero) }
+    var highResRequested by remember(attachment.url) { mutableStateOf(false) }
+    var lastPainter by remember(attachment.url) { mutableStateOf<Painter?>(null) }
+
+    val request = remember(attachment.url, screenWidthPx, screenHeightPx, highResRequested) {
+        val builder = ImageRequest.Builder(context)
+            .data(attachment.url)
+        if (highResRequested) {
+            builder.size(LIGHTBOX_MAX_SIDE_PX, LIGHTBOX_MAX_SIDE_PX)
+        } else {
+            builder.size(screenWidthPx, screenHeightPx)
+        }
+        builder.scale(Scale.FIT).build()
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { containerSize = it }
             .pointerInput(attachment.url) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -277,9 +318,11 @@ private fun ZoomableLightboxImage(attachment: MemoAttachmentUiModel) {
                         if (pressedCount >= 2 || scale > 1f) {
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
-                            val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            val nextScale = (scale * zoomChange).coerceIn(1f, LIGHTBOX_MAX_ZOOM)
+                            if (nextScale > 1f) highResRequested = true
+                            val candidate = if (nextScale > 1f) offset + panChange else Offset.Zero
                             scale = nextScale
-                            offset = if (nextScale > 1f) offset + panChange else Offset.Zero
+                            offset = clampLightboxOffset(candidate, nextScale, containerSize, imageSize)
                             event.changes.forEach { it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
@@ -295,8 +338,16 @@ private fun ZoomableLightboxImage(attachment: MemoAttachmentUiModel) {
     ) {
         AsyncImage(
             model = request,
+            placeholder = lastPainter,
+            error = lastPainter,
             contentDescription = attachment.filename,
             contentScale = ContentScale.Fit,
+            onSuccess = { success ->
+                lastPainter = success.painter
+                val image = success.result.image
+                imageSize = Size(image.width.toFloat(), image.height.toFloat())
+                offset = clampLightboxOffset(offset, scale, containerSize, imageSize)
+            },
             modifier = Modifier.fillMaxSize(),
         )
     }

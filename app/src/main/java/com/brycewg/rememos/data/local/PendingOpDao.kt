@@ -34,6 +34,9 @@ interface PendingOpDao {
     @Delete
     suspend fun delete(op: PendingOpEntity)
 
+    @Query("DELETE FROM pending_ops WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
     @Query("DELETE FROM pending_ops WHERE accountKey = :accountKey")
     suspend fun deleteAllForAccount(accountKey: String)
 

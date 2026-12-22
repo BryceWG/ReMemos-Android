@@ -5,14 +5,38 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Tracks local note mutations so a full sync that started before a mutation cannot overwrite
- * the newer local result when it applies its older server snapshot.
+ * the newer local result when it applies its older server snapshot. It also tracks which notes
+ * currently have an in-process mutation so stale persisted pending ops can be discarded safely.
  */
 class MemoMutationTracker {
     private val sequence = AtomicLong(0)
     private val versions = ConcurrentHashMap<String, Long>()
+    private val active = ConcurrentHashMap<String, Int>()
 
     fun bump(accountKey: String, name: String) {
         versions[versionKey(accountKey, name)] = sequence.incrementAndGet()
+    }
+
+    fun beginMutation(accountKey: String, name: String) {
+        val key = versionKey(accountKey, name)
+        active.compute(key) { _, count -> (count ?: 0) + 1 }
+    }
+
+    fun endMutation(accountKey: String, name: String) {
+        val key = versionKey(accountKey, name)
+        active.compute(key) { _, count ->
+            when {
+                count == null || count <= 1 -> null
+                else -> count - 1
+            }
+        }
+    }
+
+    fun activeNames(accountKey: String): Set<String> {
+        val prefix = "$accountKey\u0000"
+        return active.entries
+            .filter { (key, count) -> count > 0 && key.startsWith(prefix) }
+            .mapTo(mutableSetOf()) { (key, _) -> key.removePrefix(prefix) }
     }
 
     fun snapshot(): Map<String, Long> = HashMap(versions)

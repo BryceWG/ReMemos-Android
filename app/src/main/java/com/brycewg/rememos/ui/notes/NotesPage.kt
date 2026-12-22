@@ -21,8 +21,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +66,16 @@ fun NotesPage(
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
-    var lightbox by remember { mutableStateOf<Pair<List<MemoAttachmentUiModel>, Int>?>(null) }
+    var lightboxMemoName by rememberSaveable { mutableStateOf<String?>(null) }
+    var lightboxIndex by rememberSaveable { mutableIntStateOf(0) }
+    val lightboxImages = remember(lightboxMemoName, uiState.memos) {
+        lightboxMemoName?.let { selected ->
+            uiState.memos.firstOrNull { it.name == selected }
+                ?.attachments
+                ?.filter { it.isImage }
+                .orEmpty()
+        }.orEmpty()
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.userMessages.collect { message ->
@@ -140,7 +151,10 @@ fun NotesPage(
                             onTaskClick = { line, checked ->
                                 viewModel.toggleTask(memo.name, line, checked)
                             },
-                            onOpenImage = { images, index -> lightbox = images to index },
+                            onOpenImage = { _, index ->
+                                lightboxMemoName = memo.name
+                                lightboxIndex = index
+                            },
                             onClick = { onOpenDetail(memo.name) },
                         )
                     }
@@ -162,11 +176,11 @@ fun NotesPage(
         }
     }
 
-    lightbox?.let { (images, index) ->
+    if (lightboxMemoName != null && lightboxImages.isNotEmpty()) {
         ImageLightbox(
-            images = images,
-            initialIndex = index,
-            onDismiss = { lightbox = null },
+            images = lightboxImages,
+            initialIndex = lightboxIndex,
+            onDismiss = { lightboxMemoName = null },
         )
     }
 }
@@ -268,6 +282,7 @@ private fun MemoCard(
                 expanded = expanded,
                 onToggleExpanded = onToggleExpanded,
                 onTaskClick = onTaskClick,
+                tasksEnabled = memo.canEditTasks,
             )
         }
         if (images.isNotEmpty()) {

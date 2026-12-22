@@ -57,16 +57,27 @@ interface MemoLocalStore {
     )
 
     /**
+     * Removes persisted `UPDATE_CONTENT` pending ops whose note is not being mutated in this
+     * process (for example leftovers from a killed process). [activeNames] is evaluated inside
+     * the write transaction so a concurrent mutation cannot have its new op deleted.
+     */
+    suspend fun clearStaleContentOps(
+        accountKey: String,
+        activeNames: () -> Set<String>,
+    )
+
+    /**
      * Atomically replaces the account's synced rows after both NORMAL and ARCHIVED pulls
-     * succeeded. Must re-check pending_ops inside the transaction. [protectedNames] are rows
-     * mutated locally while the sync fetch was in progress and must not be overwritten.
+     * succeeded. Must re-check pending_ops inside the transaction. [protectedNames] is
+     * evaluated inside the transaction and returns rows mutated locally while the sync fetch
+     * was in progress that must not be overwritten.
      */
     suspend fun applyFullSync(
         accountKey: String,
         normal: List<MemoEntity>,
         archived: List<MemoEntity>,
         syncedAtEpochMs: Long,
-        protectedNames: Set<String> = emptySet(),
+        protectedNames: () -> Set<String> = { emptySet() },
     )
 
     /** Deletes every account's memos, pending operations and sync metadata. */
@@ -128,16 +139,31 @@ class RoomMemoLocalStore(
         }
     }
 
+    override suspend fun clearStaleContentOps(
+        accountKey: String,
+        activeNames: () -> Set<String>,
+    ) {
+        database.withWriteTransaction {
+            val active = activeNames()
+            val stale = pendingOpDao.getAllForAccount(accountKey).filter {
+                it.opType == OP_UPDATE_CONTENT && it.targetMemoName !in active
+            }
+            for (op in stale) {
+                pendingOpDao.deleteById(op.id)
+            }
+        }
+    }
+
     override suspend fun applyFullSync(
         accountKey: String,
         normal: List<MemoEntity>,
         archived: List<MemoEntity>,
         syncedAtEpochMs: Long,
-        protectedNames: Set<String>,
+        protectedNames: () -> Set<String>,
     ) {
         database.withWriteTransaction {
             val existingNames = memoDao.getNamesForAccount(accountKey).toSet()
-            val pendingNames = pendingOpDao.getTargetMemoNames(accountKey).toSet() + protectedNames
+            val pendingNames = pendingOpDao.getTargetMemoNames(accountKey).toSet() + protectedNames()
             val incoming = (normal + archived).map { memo ->
                 memo.copy(accountKey = accountKey, syncStatus = SYNC_STATUS_SYNCED)
             }
