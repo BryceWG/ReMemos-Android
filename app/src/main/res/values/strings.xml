@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ReMemos</string>
+
+    <string name="tab_notes">笔记</string>
+    <string name="tab_calendar">日历</string>
+    <string name="tab_attachments">附件</string>
+    <string name="tab_settings">设置</string>
+
+    <string name="login_subtitle">连接到你的 Memos 服务器</string>
+    <string name="login_server_label">服务器地址</string>
+    <string name="login_server_hint">支持 http:// 或 https://，未填写协议时默认使用 https://</string>
+    <string name="login_token_label">访问令牌</string>
+    <string name="login_show_token">显示令牌</string>
+    <string name="login_hide_token">隐藏令牌</string>
+    <string name="login_connect">连接</string>
+    <string name="login_connecting">正在连接…</string>
+    <string name="login_cleartext_warning">连接未加密：当前使用明文 HTTP，访问令牌将以明文传输。</string>
+    <string name="login_error_invalid_input">请填写服务器地址和访问令牌</string>
+    <string name="login_error_invalid_server">服务器地址格式无效，请检查后重试</string>
+    <string name="login_error_unauthorized">访问令牌无效或已过期，请检查后重试</string>
+    <string name="login_error_network">无法连接到服务器，请检查地址和网络后重试</string>
+    <string name="login_error_timeout">连接服务器超时，请稍后重试</string>
+    <string name="login_error_server">服务器返回错误（HTTP %1$d），请稍后重试</string>
+    <string name="login_error_server_unknown">服务器返回错误，请稍后重试</string>
+    <string name="login_error_invalid_response">服务器返回了无法解析的数据，请确认服务器为 Memos 26.10+</string>
+    <string name="login_error_storage">无法安全保存访问令牌，请重试</string>
+    <string name="login_error_cross_origin_redirect">服务器重定向到了 %1$s，请将服务器地址改为该地址后重试</string>
+    <string name="login_error_cross_origin_redirect_unknown">服务器重定向到了其他地址，请检查服务器地址后重试</string>
+
+    <string name="notes_title">笔记</string>
+    <string name="notes_section_demo">示例笔记</string>
+    <string name="notes_sample_1_title">欢迎使用 ReMemos</string>
+    <string name="notes_sample_1_content">这是第一条示例笔记，用于验证卡片点击与详情页跳转。</string>
+    <string name="notes_sample_1_tag">#示例</string>
+    <string name="notes_sample_1_time">今天 09:30</string>
+    <string name="notes_sample_2_title">今日待办</string>
+    <string name="notes_sample_2_content">整理 Android 端页面骨架，确认底层数据链路。</string>
+    <string name="notes_sample_2_tag">#待办</string>
+    <string name="notes_sample_2_time">今天 11:10</string>
+    <string name="notes_sample_3_title">随手记</string>
+    <string name="notes_sample_3_content">记录一个想法：后续接入 Memos 服务端与离线同步。</string>
+    <string name="notes_sample_3_tag">#想法</string>
+    <string name="notes_sample_3_time">昨天 20:45</string>
+    <string name="notes_sample_4_title">阅读清单</string>
+    <string name="notes_sample_4_content">把最近收藏的文章整理成清单，周末抽时间慢慢读完，并记下关键观点。</string>
+    <string name="notes_sample_4_tag">#阅读</string>
+    <string name="notes_sample_4_time">昨天 18:20</string>
+    <string name="notes_sample_5_title">出行准备</string>
+    <string name="notes_sample_5_content">出发前检查证件、充电器与雨具，提前确认车次和集合时间。</string>
+    <string name="notes_sample_5_tag">#生活</string>
+    <string name="notes_sample_5_time">周一 08:15</string>
+    <string name="notes_sample_6_title">本周回顾</string>
+    <string name="notes_sample_6_content">回顾本周完成的事项，梳理下周的重点目标，保持节奏稳定推进。</string>
+    <string name="notes_sample_6_tag">#总结</string>
+    <string name="notes_sample_6_time">上周日 21:05</string>
+
+    <string name="detail_title">笔记详情</string>
+    <string name="detail_placeholder_title">详情页占位</string>
+    <string name="detail_memo_name">笔记标识：%1$s</string>
+    <string name="detail_placeholder_body">这里将展示笔记的正文、标签与附件。</string>
+
+    <string name="editor_title">编辑笔记</string>
+    <string name="editor_placeholder_new">新建笔记占位页</string>
+    <string name="editor_placeholder_edit">编辑笔记占位页：%1$s</string>
+
+    <string name="calendar_title">日历</string>
+    <string name="calendar_placeholder">日历页面占位</string>
+
+    <string name="attachments_title">附件</string>
+    <string name="attachments_placeholder">附件页面占位</string>
+
+    <string name="settings_title">设置</string>
+    <string name="settings_account">账号</string>
+    <string name="settings_account_username">用户名</string>
+    <string name="settings_account_server">服务器地址</string>
+    <string name="settings_logout">退出登录</string>
+    <string name="settings_logout_title">退出登录</string>
+    <string name="settings_logout_summary">退出后将清除本机保存的访问令牌，需要重新登录才能连接服务器。</string>
+    <string name="settings_logout_cancel">取消</string>
+    <string name="settings_logout_confirm">退出登录</string>
+    <string name="settings_logout_error_title">退出失败</string>
+    <string name="settings_logout_error_summary">无法清除本机保存的登录信息，请重试。</string>
+    <string name="settings_logout_error_confirm">知道了</string>
+    <string name="settings_appearance">外观</string>
+    <string name="settings_theme_mode_title">主题模式</string>
+    <string name="settings_theme_mode_summary">跟随系统、浅色或深色</string>
+    <string name="settings_theme_mode_system">跟随系统</string>
+    <string name="settings_theme_mode_light">浅色</string>
+    <string name="settings_theme_mode_dark">深色</string>
+    <string name="settings_monet_title">Monet 动态取色</string>
+    <string name="settings_monet_summary">根据系统壁纸生成配色</string>
+
+    <string name="back">返回</string>
+</resources>
