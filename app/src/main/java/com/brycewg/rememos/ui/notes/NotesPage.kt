@@ -166,7 +166,13 @@ fun NotesPage(
             snackbarHostState.showSnackbar(message)
         }
     }
+    LaunchedEffect(uiState.filter, uiState.batchMode) {
+        if (uiState.filter.hasActiveFilter || uiState.batchMode) {
+            listState.scrollToItem(0)
+        }
+    }
     BackHandler(enabled = drawerOpen) { drawerOpen = false }
+    BackHandler(enabled = !drawerOpen && uiState.batchMode) { viewModel.exitBatchMode() }
 
     val nearListEnd by remember {
         derivedStateOf {
