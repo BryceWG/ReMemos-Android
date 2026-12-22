@@ -13,7 +13,9 @@ import com.brycewg.rememos.data.local.prefs.PatVault
 import com.brycewg.rememos.data.local.prefs.SecureVault
 import com.brycewg.rememos.data.local.prefs.rememosDataStore
 import com.brycewg.rememos.data.repository.AccountRepository
+import com.brycewg.rememos.data.repository.MemoMutationTracker
 import com.brycewg.rememos.data.repository.MemoSyncManager
+import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.data.repository.SessionDataCleaner
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
@@ -36,7 +38,9 @@ val appModule = module {
     single { get<ReMemosDatabase>().memoDao() }
     single { get<ReMemosDatabase>().pendingOpDao() }
     single<MemoLocalStore> { RoomMemoLocalStore(get()) }
-    single { MemoSyncManager(localStore = get()) }
+    single { MemoMutationTracker() }
+    single { MemoSyncManager(localStore = get(), mutationTracker = get()) }
+    single { MemoTaskToggleService(localStore = get(), mutationTracker = get()) }
     single<SessionDataCleaner> { get<MemoSyncManager>() }
     single {
         AccountRepository(

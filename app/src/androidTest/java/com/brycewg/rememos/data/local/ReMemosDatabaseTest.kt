@@ -242,6 +242,40 @@ class ReMemosDatabaseTest {
     }
 
     @Test
+    fun optimisticContentAndPendingOpAreAtomicAndProtectedFromFullSync() = runBlocking {
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = listOf(memo("memos/task", content = "- [ ] one")),
+            archived = emptyList(),
+            syncedAtEpochMs = 100L,
+        )
+        val optimistic = store.setOptimisticContent(accountKey, "memos/task", "- [x] one", 200L)
+        assertEquals("- [x] one", optimistic?.content)
+        assertEquals(
+            "UPDATE_CONTENT",
+            database.pendingOpDao().getByTargetAndType(accountKey, "memos/task", "UPDATE_CONTENT")?.opType,
+        )
+
+        store.applyFullSync(
+            accountKey = accountKey,
+            normal = listOf(memo("memos/task", content = "- [ ] one")),
+            archived = emptyList(),
+            syncedAtEpochMs = 300L,
+        )
+        assertEquals("- [x] one", database.memoDao().getByName(accountKey, "memos/task")?.content)
+
+        store.finalizeOptimisticContent(
+            accountKey,
+            "memos/task",
+            memo("memos/task", content = "- [x] one").copy(updateTimeEpochMs = 400L),
+        )
+        assertEquals(
+            null,
+            database.pendingOpDao().getByTargetAndType(accountKey, "memos/task", "UPDATE_CONTENT"),
+        )
+    }
+
+    @Test
     fun applyFullSyncDeletesMoreThan500MissingRowsInBatches() = runBlocking {
         database.memoDao().upsertAll((1..600).map { memo("memos/bulk-$it") })
         store.applyFullSync(

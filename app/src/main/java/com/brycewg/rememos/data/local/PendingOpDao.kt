@@ -16,6 +16,18 @@ interface PendingOpDao {
     @Query("SELECT targetMemoName FROM pending_ops WHERE accountKey = :accountKey")
     suspend fun getTargetMemoNames(accountKey: String): List<String>
 
+    @Query(
+        "SELECT * FROM pending_ops WHERE accountKey = :accountKey AND targetMemoName = :targetMemoName " +
+            "AND opType = :opType LIMIT 1",
+    )
+    suspend fun getByTargetAndType(accountKey: String, targetMemoName: String, opType: String): PendingOpEntity?
+
+    @Query(
+        "DELETE FROM pending_ops WHERE accountKey = :accountKey AND targetMemoName = :targetMemoName " +
+            "AND opType = :opType",
+    )
+    suspend fun deleteByTargetAndType(accountKey: String, targetMemoName: String, opType: String)
+
     @Upsert
     suspend fun upsert(op: PendingOpEntity)
 

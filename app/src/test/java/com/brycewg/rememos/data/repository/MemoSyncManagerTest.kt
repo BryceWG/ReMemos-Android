@@ -82,11 +82,43 @@ private class MemoryMemoStore : MemoLocalStore {
     override fun observeLastSyncedAt(accountKey: String): Flow<Long?> =
         version.map { lastSynced[accountKey] }
 
+    override suspend fun getMemo(accountKey: String, name: String): MemoEntity? =
+        memos[key(accountKey, name)]
+
+    override suspend fun setOptimisticContent(
+        accountKey: String,
+        name: String,
+        content: String,
+        changedAtMs: Long,
+    ): MemoEntity? {
+        val current = memos[key(accountKey, name)] ?: return null
+        val updated = current.copy(
+            content = content,
+            updateTimeEpochMs = changedAtMs,
+            syncStatus = "PENDING",
+        )
+        memos[key(accountKey, name)] = updated
+        pending.getOrPut(accountKey) { mutableSetOf() }.add(name)
+        version.value++
+        return updated
+    }
+
+    override suspend fun finalizeOptimisticContent(
+        accountKey: String,
+        name: String,
+        entity: MemoEntity,
+    ) {
+        memos[key(accountKey, name)] = entity.copy(accountKey = accountKey, syncStatus = "SYNCED")
+        pending[accountKey]?.remove(name)
+        version.value++
+    }
+
     override suspend fun applyFullSync(
         accountKey: String,
         normal: List<MemoEntity>,
         archived: List<MemoEntity>,
         syncedAtEpochMs: Long,
+        protectedNames: Set<String>,
     ) {
         applyCalls++
         if (failApply) throw IOException("disk full")
@@ -94,7 +126,7 @@ private class MemoryMemoStore : MemoLocalStore {
         val plan: FullSyncPlan = planFullSync(
             existingNames = existing,
             incoming = (normal + archived).map { it.copy(accountKey = accountKey, syncStatus = "SYNCED") },
-            pendingNames = pending[accountKey].orEmpty(),
+            pendingNames = pending[accountKey].orEmpty() + protectedNames,
         )
         for (memo in plan.upserts) memos[key(accountKey, memo.name)] = memo
         for (name in plan.deleteNames) memos.remove(key(accountKey, name))
@@ -733,6 +765,39 @@ class MemoSyncManagerTest {
             } finally {
                 scope.cancel()
             }
+        }
+    }
+
+    @Test
+    fun localMutationDuringFullSyncIsNotOverwrittenByOlderSnapshot() = runBlocking {
+        val store = MemoryMemoStore()
+        store.seed(memoEntity("memos/a", content = "local old"))
+        val tracker = MemoMutationTracker()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val client = client { request ->
+            when {
+                request.url.encodedPath == "/api/auth/me" -> jsonResponse(authMeBody)
+                request.url.parameters["state"] == "NORMAL" -> {
+                    started.complete(Unit)
+                    release.await()
+                    jsonResponse("""{"memos":[{"name":"memos/a","content":"remote old"}],"nextPageToken":""}""")
+                }
+                else -> jsonResponse("""{"memos":[]}""")
+            }
+        }
+        val scope = newScope()
+        try {
+            val manager = MemoSyncManager(store, scope, tracker)
+            manager.requestSync(account, client)
+            withTimeout(2_000) { started.await() }
+            store.seed(memoEntity("memos/a", content = "local new"))
+            tracker.bump(accountKey, "memos/a")
+            release.complete(Unit)
+            assertNull(awaitIdle(manager).failure)
+            assertEquals("local new", store.memos.values.first { it.name == "memos/a" }.content)
+        } finally {
+            scope.cancel()
         }
     }
 

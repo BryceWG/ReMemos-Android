@@ -58,6 +58,7 @@ sealed interface SyncOutcome {
 class MemoSyncManager(
     private val localStore: MemoLocalStore,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val mutationTracker: MemoMutationTracker = MemoMutationTracker(),
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) : SessionDataCleaner {
     private val lock = Any()
@@ -154,6 +155,7 @@ class MemoSyncManager(
         isCurrent: () -> Boolean,
     ): SyncOutcome {
         if (!isCurrent()) return SyncOutcome.Cancelled
+        val mutationSnapshot = mutationTracker.snapshot()
         val beforeIdentity = verifySessionIdentity(client, account)
         if (beforeIdentity != null) return beforeIdentity
         if (!isCurrent()) return SyncOutcome.Cancelled
@@ -185,12 +187,14 @@ class MemoSyncManager(
         val archivedEntities = archived.mapNotNull { dto ->
             if (dto.name.isBlank()) null else dto.toMemoEntity(accountKey, MemosState.ARCHIVED)
         }
+        val changedDuringSync = mutationTracker.changedSince(mutationSnapshot)[accountKey].orEmpty()
         val applied = try {
             localStore.applyFullSync(
                 accountKey = accountKey,
                 normal = normalEntities,
                 archived = archivedEntities,
                 syncedAtEpochMs = nowMs(),
+                protectedNames = changedDuringSync,
             )
             true
         } catch (e: CancellationException) {
