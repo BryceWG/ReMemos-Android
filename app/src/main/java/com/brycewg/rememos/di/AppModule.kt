@@ -17,7 +17,6 @@ import com.brycewg.rememos.data.images.ImageAuthStore
 import com.brycewg.rememos.data.images.ImageCacheCleaner
 import com.brycewg.rememos.data.images.ImageCacheManager
 import com.brycewg.rememos.data.local.ReMemosDatabase
-import com.brycewg.rememos.data.local.rememosDatabaseMigrations
 import com.brycewg.rememos.data.local.RoomMemoLocalStore
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.data.local.prefs.AppPreferences
@@ -65,7 +64,7 @@ val appModule = module {
             "rememos.db",
         )
             .setDriver(BundledSQLiteDriver())
-            .addMigrations(*rememosDatabaseMigrations())
+            .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
     single { get<ReMemosDatabase>().memoDao() }
