@@ -34,7 +34,12 @@ android {
                 "proguard-rules.pro",
             )
         }
+        create("uitest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".uitest"
+        }
     }
+    testBuildType = "uitest"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -103,4 +108,5 @@ dependencies {
     androidTestImplementation(libs.androidx.test.core.ktx)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+    add("uitestImplementation", libs.androidx.compose.ui.test.manifest)
 }
