@@ -34,6 +34,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.brycewg.rememos.R
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.notes.memoMetaLine
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import com.brycewg.rememos.data.local.MemoLocalStore
@@ -44,10 +45,11 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -85,11 +87,7 @@ fun SearchPage(
                         )
                     }
                 },
-                actions = {
-                    if (state.query.isNotBlank()) {
-                        TextButton(text = "清空", onClick = viewModel::clearQuery)
-                    }
-                },
+                actions = {},
             )
         },
     ) { innerPadding ->
@@ -112,33 +110,35 @@ fun SearchPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp),
+                textStyle = MiuixTheme.textStyles.body1,
+                trailingIcon = {
+                    if (state.query.isNotBlank()) {
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.SearchBoxClear,
+                            contentDescription = stringResource(R.string.search_clear),
+                            onClick = viewModel::clearQuery,
+                            iconSize = 20.dp,
+                        )
+                    }
+                },
             )
 
-            Row(
+            val modeTabs = listOf(
+                stringResource(R.string.search_mode_keyword),
+                stringResource(R.string.search_mode_semantic),
+            )
+            TabRow(
+                tabs = modeTabs,
+                selectedTabIndex = if (state.mode == SearchMode.KEYWORD) 0 else 1,
+                onTabSelected = { index ->
+                    viewModel.setMode(if (index == 0) SearchMode.KEYWORD else SearchMode.SEMANTIC)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                TextButton(
-                    text = "关键词搜索",
-                    onClick = { viewModel.setMode(SearchMode.KEYWORD) },
-                    colors = if (state.mode == SearchMode.KEYWORD) {
-                        top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary()
-                    } else {
-                        top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColors()
-                    },
-                )
-                TextButton(
-                    text = "AI 语义搜索",
-                    onClick = { viewModel.setMode(SearchMode.SEMANTIC) },
-                    colors = if (state.mode == SearchMode.SEMANTIC) {
-                        top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary()
-                    } else {
-                        top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColors()
-                    },
-                )
-            }
+                minWidth = 120.dp,
+                maxWidth = 200.dp,
+            )
 
             if (state.mode == SearchMode.KEYWORD && state.tagSuggestions.isNotEmpty()) {
                 FlowRow(

@@ -18,9 +18,12 @@ import com.brycewg.rememos.data.local.prefs.ALLOWED_PAGE_SIZES
 import com.brycewg.rememos.data.local.prefs.DEFAULT_COLLAPSE_HEIGHT_DP
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import com.brycewg.rememos.ui.services.ReMemosServices
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Remove1
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -100,8 +103,10 @@ fun WritingSettingsPage(onBack: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                TextButton(
-                                    text = "A-",
+                                ReMemosIconButton(
+                                    symbol = MiuixIcons.Symbol.Remove1,
+                                    contentDescription = stringResource(R.string.settings_collapse_decrease),
+                                    iconSize = 20.dp,
                                     onClick = {
                                         val next = if (prefs.collapseHeightDp <= 0) 1600 else {
                                             (prefs.collapseHeightDp - 40).coerceAtLeast(140)
@@ -111,11 +116,13 @@ fun WritingSettingsPage(onBack: () -> Unit) {
                                 )
                                 Text(
                                     text = if (prefs.collapseHeightDp <= 0) "关闭" else "${prefs.collapseHeightDp}",
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.textStyles.body2.color,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurface,
                                 )
-                                TextButton(
-                                    text = "A+",
+                                ReMemosIconButton(
+                                    symbol = MiuixIcons.Symbol.Add,
+                                    contentDescription = stringResource(R.string.settings_collapse_increase),
+                                    iconSize = 20.dp,
                                     onClick = {
                                         val next = if (prefs.collapseHeightDp <= 0) 140 else {
                                             (prefs.collapseHeightDp + 40).coerceAtMost(1600)

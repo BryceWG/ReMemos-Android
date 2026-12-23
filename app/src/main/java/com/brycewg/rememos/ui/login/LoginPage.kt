@@ -31,13 +31,13 @@ import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
 import com.brycewg.rememos.data.repository.LoginFailureKind
 import com.brycewg.rememos.data.repository.LoginResult
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.theme.rememosWarningColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -157,16 +157,14 @@ fun LoginPage(
                 lineLimits = TextFieldLineLimits.SingleLine,
                 outputTransformation = maskedTransformation,
                 trailingIcon = {
-                    IconButton(onClick = { tokenVisible = !tokenVisible }) {
-                        Icon(
-                            painter = rememberSymbolPainter(
-                                if (tokenVisible) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
-                            ),
-                            contentDescription = stringResource(
-                                if (tokenVisible) R.string.login_hide_token else R.string.login_show_token,
-                            ),
-                        )
-                    }
+                    ReMemosIconButton(
+                        symbol = if (tokenVisible) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
+                        contentDescription = stringResource(
+                            if (tokenVisible) R.string.login_hide_token else R.string.login_show_token,
+                        ),
+                        onClick = { tokenVisible = !tokenVisible },
+                        iconSize = 20.dp,
+                    )
                 },
             )
             if (showCleartextWarning) {

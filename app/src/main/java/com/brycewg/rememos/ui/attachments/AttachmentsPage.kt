@@ -55,11 +55,15 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import com.brycewg.rememos.ui.components.ReMemosIconButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -80,6 +84,7 @@ fun AttachmentsPage(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var lightboxIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var filterTab by rememberSaveable { mutableIntStateOf(0) }
     val baseUrl = remember(account.serverUrl) { account.serverUrl }
     val uiItems = remember(state.items, baseUrl) {
         state.items.map { it.toMemoAttachmentUiModel(baseUrl) }
@@ -127,8 +132,9 @@ fun AttachmentsPage(
                 title = stringResource(R.string.attachments_title),
                 expandable = false,
                 actions = {
-                    TextButton(
-                        text = "刷新",
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.Refresh,
+                        contentDescription = stringResource(R.string.attachments_refresh),
                         onClick = viewModel::refresh,
                         enabled = !state.isLoading,
                     )
@@ -153,6 +159,23 @@ fun AttachmentsPage(
                         contentPadding.calculateBottomPadding() + 24.dp,
                 ),
             ) {
+                item(key = "attachments-filter-tabs") {
+                    val filterTabs = listOf(
+                        stringResource(R.string.attachments_filter_all),
+                        stringResource(R.string.attachments_filter_images),
+                        stringResource(R.string.attachments_filter_files),
+                    )
+                    TabRow(
+                        tabs = filterTabs,
+                        selectedTabIndex = filterTab,
+                        onTabSelected = { filterTab = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        minWidth = 72.dp,
+                        maxWidth = 140.dp,
+                    )
+                }
                 if (state.items.isEmpty() && state.isLoading) {
                     item(key = "attachments-loading") {
                         Column(
@@ -188,7 +211,7 @@ fun AttachmentsPage(
                         }
                     }
                 } else {
-                    if (images.isNotEmpty()) {
+                    if (images.isNotEmpty() && filterTab != 2) {
                         item(key = "attachments-images-title") {
                             Text(
                                 text = "图片 · ${images.size}",
@@ -227,7 +250,7 @@ fun AttachmentsPage(
                             }
                         }
                     }
-                    if (files.isNotEmpty()) {
+                    if (files.isNotEmpty() && filterTab != 1) {
                         item(key = "attachments-files-title") {
                             Text(
                                 text = "其他文件 · ${files.size}",

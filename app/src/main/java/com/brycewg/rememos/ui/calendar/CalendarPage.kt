@@ -38,6 +38,7 @@ import com.brycewg.rememos.R
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.notes.ImageLightbox
 import com.brycewg.rememos.ui.notes.MemoCard
 import com.brycewg.rememos.ui.notes.NotesViewModel
@@ -50,6 +51,8 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.OnThisDay
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.YearMonth
@@ -90,8 +93,9 @@ fun CalendarPage(
                 title = stringResource(R.string.calendar_title),
                 expandable = false,
                 actions = {
-                    TextButton(
-                        text = "回到今天",
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.OnThisDay,
+                        contentDescription = stringResource(R.string.calendar_today),
                         onClick = calendarViewModel::goToday,
                     )
                 },
@@ -258,7 +262,11 @@ fun CalendarPage(
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
-                        TextButton(text = "收起", onClick = calendarViewModel::clearSelectedDate)
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.ExpandLess,
+                            contentDescription = stringResource(R.string.calendar_collapse_day),
+                            onClick = calendarViewModel::clearSelectedDate,
+                        )
                     }
                 }
                 if (state.dayMemos.isEmpty()) {

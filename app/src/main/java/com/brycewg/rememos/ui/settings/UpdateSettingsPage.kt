@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -15,21 +16,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.brycewg.rememos.BuildConfig
+import com.brycewg.rememos.R
 import com.brycewg.rememos.data.local.prefs.UserPreferences
 import com.brycewg.rememos.data.update.DEFAULT_RELEASES_URL
 import com.brycewg.rememos.data.update.DEFAULT_UPDATE_URL
 import com.brycewg.rememos.data.update.normalizeVersion
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -75,13 +84,24 @@ fun UpdateSettingsPage(onBack: () -> Unit) {
                         title = "ReMemos Android",
                         summary = "当前版本 v${BuildConfig.VERSION_NAME}（versionCode ${BuildConfig.VERSION_CODE}）",
                     )
-                    TextButton(
-                        text = if (updateState.checking) "正在检查..." else "立即检查更新",
-                        onClick = {
-                            if (!updateState.checking) services.updateManager.check(manual = true)
-                        },
-                        enabled = !updateState.checking,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SettingsHint(
+                            text = if (updateState.checking) "正在检查更新…" else "手动检查是否有新版本",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Refresh,
+                            contentDescription = stringResource(R.string.settings_check_update),
+                            enabled = !updateState.checking,
+                            onClick = {
+                                if (!updateState.checking) services.updateManager.check(manual = true)
+                            },
+                        )
+                    }
                     if (updateState.statusMessage.isNotBlank()) {
                         Text(
                             text = updateState.statusMessage,
@@ -107,8 +127,10 @@ fun UpdateSettingsPage(onBack: () -> Unit) {
                             if (available.notes.isNotBlank()) {
                                 SettingsHint(available.notes)
                             }
-                            TextButton(
-                                text = "前往下载",
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.Download,
+                                contentDescription = stringResource(R.string.settings_download_update),
+                                tint = MiuixTheme.colorScheme.primary,
                                 onClick = { openUrl(available.downloadUrl) },
                             )
                         }
@@ -144,18 +166,30 @@ fun UpdateSettingsPage(onBack: () -> Unit) {
                         useLabelAsPlaceholder = true,
                         lineLimits = TextFieldLineLimits.SingleLine,
                     )
-                    TextButton(
-                        text = "保存更新源地址",
-                        onClick = {
-                            scope.launch {
-                                services.appPreferences.setUpdatePreferences(
-                                    autoCheck = prefs.autoCheckUpdate,
-                                    updateCheckUrl = urlState.text.toString(),
-                                )
-                                snackbarHostState.showSnackbar("更新源地址已保存")
-                            }
-                        },
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SettingsHint(
+                            text = "保存后会立即用于下次更新检查",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Refresh,
+                            contentDescription = stringResource(R.string.settings_save_update_url),
+                            tint = MiuixTheme.colorScheme.primary,
+                            onClick = {
+                                scope.launch {
+                                    services.appPreferences.setUpdatePreferences(
+                                        autoCheck = prefs.autoCheckUpdate,
+                                        updateCheckUrl = urlState.text.toString(),
+                                    )
+                                    snackbarHostState.showSnackbar("更新源地址已保存")
+                                }
+                            },
+                        )
+                    }
                     SettingsHint("留空即使用内置默认地址。")
                 }
             }

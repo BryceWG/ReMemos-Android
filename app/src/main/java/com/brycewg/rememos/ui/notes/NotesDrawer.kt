@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
@@ -45,11 +46,20 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
 import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
 import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.OnThisDay
+import top.yukonga.miuix.kmp.icon.symbol.Pin
 import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Tags
+import top.yukonga.miuix.kmp.icon.symbol.Tasks
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
@@ -102,12 +112,11 @@ fun NotesDrawer(
                 color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
             )
-            IconButton(onClick = onClose) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
-                    contentDescription = "关闭抽屉",
-                )
-            }
+            ReMemosIconButton(
+                symbol = MiuixIcons.Symbol.Close1,
+                contentDescription = stringResource(R.string.drawer_close),
+                onClick = onClose,
+            )
         }
 
         // Compact month calendar heatmap
@@ -131,35 +140,35 @@ fun NotesDrawer(
                     fontWeight = FontWeight.Medium,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
-                        val (y, m) = shiftMonth(calYear, calMonth, -1)
-                        calYear = y
-                        calMonth = m
-                    }) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
-                            contentDescription = "上个月",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    TextButton(
-                        text = "今天",
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.ChevronBackward,
+                        contentDescription = stringResource(R.string.drawer_prev_month),
+                        iconSize = 16.dp,
+                        onClick = {
+                            val (y, m) = shiftMonth(calYear, calMonth, -1)
+                            calYear = y
+                            calMonth = m
+                        },
+                    )
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.OnThisDay,
+                        contentDescription = stringResource(R.string.drawer_today),
+                        iconSize = 18.dp,
                         onClick = {
                             calYear = LocalDate.now().year
                             calMonth = LocalDate.now().monthValue
                         },
                     )
-                    IconButton(onClick = {
-                        val (y, m) = shiftMonth(calYear, calMonth, 1)
-                        calYear = y
-                        calMonth = m
-                    }) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
-                            contentDescription = "下个月",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.ChevronForward,
+                        contentDescription = stringResource(R.string.drawer_next_month),
+                        iconSize = 16.dp,
+                        onClick = {
+                            val (y, m) = shiftMonth(calYear, calMonth, 1)
+                            calYear = y
+                            calMonth = m
+                        },
+                    )
                 }
             }
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -168,6 +177,7 @@ fun NotesDrawer(
                         text = label,
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -214,10 +224,11 @@ fun NotesDrawer(
                                     fontWeight = if (isToday || selected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                                 if (count > 0) {
-                                    Text(
-                                        text = count.toString(),
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = MiuixTheme.colorScheme.primary,
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(MiuixTheme.colorScheme.primary),
                                     )
                                 }
                             }
@@ -235,20 +246,21 @@ fun NotesDrawer(
             fontWeight = FontWeight.Medium,
         )
         val views = listOf(
-            MemoViewPreset.ALL to "全部笔记",
-            MemoViewPreset.TASKS to "未完成待办",
-            MemoViewPreset.ATTACHMENTS to "含附件",
-            MemoViewPreset.PINNED to "已置顶",
-            MemoViewPreset.ARCHIVED to "已归档",
+            Triple(MemoViewPreset.ALL, "全部笔记", MiuixIcons.Symbol.ListView),
+            Triple(MemoViewPreset.TASKS, "未完成待办", MiuixIcons.Symbol.Tasks),
+            Triple(MemoViewPreset.ATTACHMENTS, "含附件", MiuixIcons.Symbol.File),
+            Triple(MemoViewPreset.PINNED, "已置顶", MiuixIcons.Symbol.Pin),
+            Triple(MemoViewPreset.ARCHIVED, "已归档", MiuixIcons.Symbol.Folder),
         )
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            views.forEach { (view, label) ->
+            views.forEach { (view, label, icon) ->
                 val selected = activeFilter.view == view && activeFilter.tag.isBlank() && activeFilter.date.isBlank()
                 val bg = if (selected) {
                     MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
                 } else {
                     Color.Transparent
                 }
+                val fg = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -257,25 +269,20 @@ fun NotesDrawer(
                         .clickable { onSelectView(view) }
                         .padding(horizontal = 8.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Icon(
+                        painter = rememberSymbolPainter(icon),
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(17.dp),
+                    )
                     Text(
                         text = label,
                         style = MiuixTheme.textStyles.body2,
-                        color = if (selected) {
-                            MiuixTheme.colorScheme.primary
-                        } else {
-                            MiuixTheme.colorScheme.onSurface
-                        },
+                        color = fg,
                         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                     )
-                    if (selected) {
-                        Text(
-                            text = "✓",
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.primary,
-                        )
-                    }
                 }
             }
         }
@@ -300,10 +307,17 @@ fun NotesDrawer(
                     fontWeight = FontWeight.Medium,
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(text = "展开", onClick = onExpandAllTags, enabled = !busy)
-                TextButton(text = "折叠", onClick = onCollapseAllTags, enabled = !busy)
-            }
+            val allExpanded = collapsedTags.isEmpty()
+            ReMemosIconButton(
+                symbol = if (allExpanded) MiuixIcons.Symbol.CollapseList else MiuixIcons.Symbol.ExpandList,
+                contentDescription = stringResource(
+                    if (allExpanded) R.string.drawer_collapse_all else R.string.drawer_expand_all,
+                ),
+                onClick = {
+                    if (allExpanded) onCollapseAllTags() else onExpandAllTags()
+                },
+                enabled = !busy,
+            )
         }
         if (uiState.tagTree.isEmpty()) {
             Text(
@@ -353,13 +367,12 @@ fun NotesDrawer(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
-            IconButton(onClick = onRefresh) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
-                    contentDescription = stringResource(R.string.notes_retry),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            ReMemosIconButton(
+                symbol = MiuixIcons.Symbol.Refresh,
+                contentDescription = stringResource(R.string.drawer_refresh),
+                onClick = onRefresh,
+                iconSize = 18.dp,
+            )
         }
     }
 }
@@ -392,15 +405,14 @@ private fun TagTreeNode(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (hasChildren) {
-            IconButton(onClick = { onToggleExpanded(node.fullPath) }) {
-                Icon(
-                    painter = rememberSymbolPainter(
-                        if (collapsed) MiuixIcons.Symbol.ExpandMore1 else MiuixIcons.Symbol.ExpandLess,
-                    ),
-                    contentDescription = if (collapsed) "展开子标签" else "折叠子标签",
-                    modifier = Modifier.size(15.dp),
-                )
-            }
+            ReMemosIconButton(
+                symbol = if (collapsed) MiuixIcons.Symbol.ExpandMore1 else MiuixIcons.Symbol.ExpandLess,
+                contentDescription = stringResource(
+                    if (collapsed) R.string.drawer_tag_expand else R.string.drawer_tag_collapse,
+                ),
+                onClick = { onToggleExpanded(node.fullPath) },
+                iconSize = 15.dp,
+            )
         } else {
             Spacer(Modifier.width(40.dp))
         }
@@ -431,16 +443,14 @@ private fun TagTreeNode(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
-        IconButton(
+        ReMemosIconButton(
+            symbol = MiuixIcons.Symbol.MoreCircle,
+            contentDescription = stringResource(R.string.drawer_tag_more),
             onClick = { if (actionsEnabled) onTagMore(node.fullPath) },
-        ) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.MoreCircle),
-                contentDescription = "标签操作",
-                modifier = Modifier.size(16.dp),
-                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        }
+            enabled = actionsEnabled,
+            iconSize = 16.dp,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
     }
     if (hasChildren && !collapsed) {
         node.children.forEach { child ->

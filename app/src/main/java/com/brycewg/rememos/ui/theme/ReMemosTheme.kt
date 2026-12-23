@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.sp
 import com.brycewg.rememos.data.fonts.FontManager
 import com.brycewg.rememos.domain.model.AppThemeMode
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -97,38 +98,30 @@ fun ReMemosTheme(
     }
 }
 
-private fun buildMiuixTextStyles(typography: ReMemosTypography): TextStyles {
+internal fun buildMiuixTextStyles(typography: ReMemosTypography): TextStyles {
     val base = defaultTextStyles()
-    val factor = typography.uiFontSize.coerceIn(11, 18) / 13f
+    val scale = computeUiTextScale(typography.uiFontSize)
     val uiFont = typography.uiFontFamily
-    fun TextStyle.scaled(): TextStyle {
-        var style = this
-        if (style.fontSize.isSpecified) {
-            style = style.copy(fontSize = style.fontSize * factor)
-        }
-        if (style.lineHeight.isSpecified) {
-            style = style.copy(lineHeight = style.lineHeight * factor)
-        }
-        if (uiFont != null) {
-            style = style.copy(fontFamily = uiFont)
-        }
-        return style
-    }
+    fun TextStyle.styled(role: UiTextRoleSize): TextStyle = copy(
+        fontSize = role.fontSizeSp.sp,
+        lineHeight = role.lineHeightSp.sp,
+        fontFamily = uiFont ?: fontFamily,
+    )
     return base.copy(
-        main = base.main.scaled(),
-        paragraph = base.paragraph.scaled(),
-        body1 = base.body1.scaled(),
-        body2 = base.body2.scaled(),
-        button = base.button.scaled(),
-        footnote1 = base.footnote1.scaled(),
-        footnote2 = base.footnote2.scaled(),
-        headline1 = base.headline1.scaled(),
-        headline2 = base.headline2.scaled(),
-        subtitle = base.subtitle.scaled(),
-        title1 = base.title1.scaled(),
-        title2 = base.title2.scaled(),
-        title3 = base.title3.scaled(),
-        title4 = base.title4.scaled(),
+        main = base.main.styled(scale.main),
+        paragraph = base.paragraph.styled(scale.paragraph),
+        body1 = base.body1.styled(scale.body1),
+        body2 = base.body2.styled(scale.body2),
+        button = base.button.styled(scale.button),
+        footnote1 = base.footnote1.styled(scale.footnote1),
+        footnote2 = base.footnote2.styled(scale.footnote2),
+        headline1 = base.headline1.styled(scale.headline1),
+        headline2 = base.headline2.styled(scale.headline2),
+        subtitle = base.subtitle.styled(scale.subtitle),
+        title1 = base.title1.styled(scale.title1),
+        title2 = base.title2.styled(scale.title2),
+        title3 = base.title3.styled(scale.title3),
+        title4 = base.title4.styled(scale.title4),
     )
 }
 

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
@@ -20,14 +21,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.brycewg.rememos.R
 import com.brycewg.rememos.data.ai.sanitizeError
 import com.brycewg.rememos.domain.model.AI_PROVIDER_PRESETS
 import com.brycewg.rememos.domain.model.AccountInfo
@@ -37,17 +41,28 @@ import com.brycewg.rememos.domain.model.PolishPreset
 import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.domain.model.aiPresetBaseUrl
 import com.brycewg.rememos.domain.model.defaultPolishPresets
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.net.URI
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -222,8 +237,11 @@ fun AiSettingsPage(
                             color = MiuixTheme.colorScheme.error,
                         )
                     }
-                    TextButton(
-                        text = if (showChatKey) "隐藏 Key" else "显示 Key",
+                    ReMemosIconButton(
+                        symbol = if (showChatKey) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
+                        contentDescription = stringResource(
+                            if (showChatKey) R.string.ai_hide_chat_key else R.string.ai_show_chat_key,
+                        ),
                         onClick = { showChatKey = !showChatKey },
                     )
                     SettingsTextField(
@@ -231,28 +249,34 @@ fun AiSettingsPage(
                         onValueChange = { chatModel = it },
                         label = "默认对话模型（例如 gpt-4o-mini / deepseek-chat）",
                     )
-                    TextButton(
-                        text = if (chatFetching) "正在拉取模型列表..." else "拉取模型列表",
-                        enabled = !chatFetching,
-                        onClick = {
-                            chatFetching = true
-                            chatFetchMessage = "正在拉取模型列表..."
-                            chatModels = emptyList()
-                            scope.launch {
-                                val result = services.aiConfigRepository.fetchModels(
-                                    chatBaseUrl.trim().trimEnd('/'),
-                                    chatApiKey,
-                                )
-                                chatFetching = false
-                                result.onSuccess { models ->
-                                    chatModels = models
-                                    chatFetchMessage = "已获取 ${models.size} 个模型，点击下方选择："
-                                }.onFailure { error ->
-                                    chatFetchMessage = "拉取失败: ${sanitizeError(error.message, chatApiKey)}"
+                    if (chatFetching) {
+                        IconButton(onClick = {}, enabled = false) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                        }
+                    } else {
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Refresh,
+                            contentDescription = stringResource(R.string.ai_fetch_models),
+                            onClick = {
+                                chatFetching = true
+                                chatFetchMessage = "正在拉取模型列表..."
+                                chatModels = emptyList()
+                                scope.launch {
+                                    val result = services.aiConfigRepository.fetchModels(
+                                        chatBaseUrl.trim().trimEnd('/'),
+                                        chatApiKey,
+                                    )
+                                    chatFetching = false
+                                    result.onSuccess { models ->
+                                        chatModels = models
+                                        chatFetchMessage = "已获取 ${models.size} 个模型，点击下方选择："
+                                    }.onFailure { error ->
+                                        chatFetchMessage = "拉取失败: ${sanitizeError(error.message, chatApiKey)}"
+                                    }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                     if (chatFetchMessage.isNotBlank()) {
                         SettingsHint(chatFetchMessage)
                     }
@@ -341,8 +365,11 @@ fun AiSettingsPage(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            text = if (showEmbedKey) "隐藏 Key" else "显示 Key",
+                        ReMemosIconButton(
+                            symbol = if (showEmbedKey) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
+                            contentDescription = stringResource(
+                                if (showEmbedKey) R.string.ai_hide_embed_key else R.string.ai_show_embed_key,
+                            ),
                             enabled = !embedReuse,
                             onClick = { showEmbedKey = !showEmbedKey },
                         )
@@ -352,27 +379,33 @@ fun AiSettingsPage(
                         onValueChange = { embedModel = it },
                         label = "Embedding 模型（例如 text-embedding-3-small / BAAI/bge-m3）",
                     )
-                    TextButton(
-                        text = if (embedFetching) "正在拉取模型列表..." else "拉取模型列表",
-                        enabled = !embedFetching,
-                        onClick = {
-                            embedFetching = true
-                            embedFetchMessage = "正在拉取模型列表..."
-                            embedModels = emptyList()
-                            val base = if (embedReuse) chatBaseUrl else embedBaseUrl
-                            val key = if (embedReuse) chatApiKey else embedApiKey
-                            scope.launch {
-                                val result = services.aiConfigRepository.fetchModels(base, key)
-                                embedFetching = false
-                                result.onSuccess { models ->
-                                    embedModels = models
-                                    embedFetchMessage = "已获取 ${models.size} 个模型，点击下方选择："
-                                }.onFailure { error ->
-                                    embedFetchMessage = "拉取失败: ${sanitizeError(error.message, key)}"
+                    if (embedFetching) {
+                        IconButton(onClick = {}, enabled = false) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                        }
+                    } else {
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Refresh,
+                            contentDescription = stringResource(R.string.ai_fetch_models),
+                            onClick = {
+                                embedFetching = true
+                                embedFetchMessage = "正在拉取模型列表..."
+                                embedModels = emptyList()
+                                val base = if (embedReuse) chatBaseUrl else embedBaseUrl
+                                val key = if (embedReuse) chatApiKey else embedApiKey
+                                scope.launch {
+                                    val result = services.aiConfigRepository.fetchModels(base, key)
+                                    embedFetching = false
+                                    result.onSuccess { models ->
+                                        embedModels = models
+                                        embedFetchMessage = "已获取 ${models.size} 个模型，点击下方选择："
+                                    }.onFailure { error ->
+                                        embedFetchMessage = "拉取失败: ${sanitizeError(error.message, key)}"
+                                    }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                     if (embedFetchMessage.isNotBlank()) {
                         SettingsHint(embedFetchMessage)
                     }
@@ -397,17 +430,24 @@ fun AiSettingsPage(
                         checked = embedImages,
                         onCheckedChange = { embedImages = it },
                     )
-                    TextButton(
-                        text = "保存 AI 配置",
-                        onClick = {
-                            scope.launch {
-                                if (buildAndSave(showMessage = true)) {
-                                    services.embeddingManager.refreshStats(accountKey)
-                                    services.embeddingManager.scheduleAuto(accountKey)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            text = "保存 AI 配置",
+                            onClick = {
+                                scope.launch {
+                                    if (buildAndSave(showMessage = true)) {
+                                        services.embeddingManager.refreshStats(accountKey)
+                                        services.embeddingManager.scheduleAuto(accountKey)
+                                    }
                                 }
-                            }
-                        },
-                    )
+                            },
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
@@ -437,58 +477,73 @@ fun AiSettingsPage(
                     embedState.lastMessage?.let { message ->
                         SettingsHint(message)
                     }
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        TextButton(
-                            text = if (embedState.busy) "嵌入中..." else "增量嵌入新笔记",
-                            enabled = !embedState.busy,
-                            onClick = {
-                                scope.launch {
-                                    if (buildAndSave(showMessage = false)) {
-                                        val result = services.embeddingManager.startIncremental(
-                                            accountKey = accountKey,
-                                            forceAll = false,
-                                            auto = false,
-                                        )
-                                        if (result is com.brycewg.rememos.data.embedding.EmbeddingStart.NotConfigured) {
-                                            snackbarHostState.showSnackbar("请先配置 Embedding 模型与地址")
-                                        }
-                                    } else {
-                                        snackbarHostState.showSnackbar("保存 AI 配置失败，请重试")
-                                    }
-                                }
-                            },
-                        )
-                        TextButton(
-                            text = "重新嵌入全部",
-                            enabled = !embedState.busy,
-                            onClick = {
-                                scope.launch {
-                                    if (buildAndSave(showMessage = false)) {
-                                        pendingRebuildCount = services.embeddingManager.countEmbeddable(accountKey)
-                                    } else {
-                                        snackbarHostState.showSnackbar("保存 AI 配置失败，请重试")
-                                    }
-                                }
-                            },
-                        )
-                        TextButton(
-                            text = "清除向量库",
-                            enabled = !embedState.busy,
-                            onClick = {
-                                scope.launch {
-                                    services.embeddingManager.refreshStats(accountKey)
-                                    pendingClearCount = services.embeddingManager.state.value.stats.count
-                                }
-                            },
-                        )
-                        if (embedState.busy) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             TextButton(
-                                text = "取消",
-                                onClick = { services.embeddingManager.cancelCurrent() },
+                                text = if (embedState.busy) "嵌入中..." else "增量嵌入新笔记",
+                                enabled = !embedState.busy,
+                                onClick = {
+                                    scope.launch {
+                                        if (buildAndSave(showMessage = false)) {
+                                            val result = services.embeddingManager.startIncremental(
+                                                accountKey = accountKey,
+                                                forceAll = false,
+                                                auto = false,
+                                            )
+                                            if (result is com.brycewg.rememos.data.embedding.EmbeddingStart.NotConfigured) {
+                                                snackbarHostState.showSnackbar("请先配置 Embedding 模型与地址")
+                                            }
+                                        } else {
+                                            snackbarHostState.showSnackbar("保存 AI 配置失败，请重试")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
                             )
+                            TextButton(
+                                text = "重新嵌入全部",
+                                enabled = !embedState.busy,
+                                onClick = {
+                                    scope.launch {
+                                        if (buildAndSave(showMessage = false)) {
+                                            pendingRebuildCount = services.embeddingManager.countEmbeddable(accountKey)
+                                        } else {
+                                            snackbarHostState.showSnackbar("保存 AI 配置失败，请重试")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                text = "清除向量库",
+                                enabled = !embedState.busy,
+                                onClick = {
+                                    scope.launch {
+                                        services.embeddingManager.refreshStats(accountKey)
+                                        pendingClearCount = services.embeddingManager.state.value.stats.count
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (embedState.busy) {
+                                TextButton(
+                                    text = "取消",
+                                    onClick = { services.embeddingManager.cancelCurrent() },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -507,8 +562,9 @@ fun AiSettingsPage(
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
-                        TextButton(
-                            text = "恢复默认预设",
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Reset,
+                            contentDescription = stringResource(R.string.ai_restore_presets),
                             onClick = {
                                 scope.launch {
                                     val ok = services.aiConfigRepository.savePolishPresets(defaultPolishPresets())
@@ -535,8 +591,10 @@ fun AiSettingsPage(
                                     color = MiuixTheme.colorScheme.onSurface,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    TextButton(
-                                        text = "编辑",
+                                    ReMemosIconButton(
+                                        symbol = MiuixIcons.Symbol.Edit,
+                                        contentDescription = stringResource(R.string.ai_edit_preset),
+                                        iconSize = 20.dp,
                                         onClick = {
                                             editingPresetId = preset.id
                                             presetNameInput = preset.name
@@ -544,8 +602,11 @@ fun AiSettingsPage(
                                         },
                                     )
                                     if (presets.size > 1) {
-                                        TextButton(
-                                            text = "删除",
+                                        ReMemosIconButton(
+                                            symbol = MiuixIcons.Symbol.Delete,
+                                            contentDescription = stringResource(R.string.ai_delete_preset),
+                                            iconSize = 20.dp,
+                                            tint = MiuixTheme.colorScheme.error,
                                             onClick = {
                                                 scope.launch {
                                                     val next = presets.filterNot { it.id == preset.id }
@@ -581,7 +642,7 @@ fun AiSettingsPage(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (editingPresetId.isNotBlank()) {
                             TextButton(
@@ -591,10 +652,13 @@ fun AiSettingsPage(
                                     presetNameInput = ""
                                     presetPromptInput = ""
                                 },
+                                modifier = Modifier.weight(1f),
                             )
                         }
                         TextButton(
                             text = if (editingPresetId.isBlank()) "新增预设" else "保存修改",
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 val name = presetNameInput.trim()
                                 val prompt = presetPromptInput.trim()
