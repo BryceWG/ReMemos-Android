@@ -71,12 +71,7 @@ fun SingleLineTagRow(
             visible.maxOfOrNull { it.height } ?: 0,
             morePlaceable?.height ?: 0,
         )
-        val totalWidth = if (morePlaceable == null) {
-            used
-        } else {
-            if (fit == 0) morePlaceable.width else used + spacing + morePlaceable.width
-        }
-        layout(totalWidth.coerceAtMost(maxWidth), totalHeight) {
+        layout(maxWidth, totalHeight) {
             var x = 0
             visible.forEach { placeable ->
                 placeable.placeRelative(x, 0)
@@ -96,13 +91,13 @@ private fun TagChip(text: String, primary: Boolean = false) {
     Text(
         text = text,
         style = MiuixTheme.textStyles.footnote1,
-        color = if (primary) scheme.primary else scheme.primary,
+        color = if (primary) scheme.onSurfaceVariantSummary else scheme.onTertiaryContainer,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(scheme.primary.copy(alpha = if (primary) 0.16f else 0.10f))
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .background(if (primary) scheme.secondaryContainer else scheme.tertiaryContainer)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
     )
 }

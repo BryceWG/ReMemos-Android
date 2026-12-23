@@ -25,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -382,34 +381,7 @@ private fun DetailContent(
 ) {
     val images = remember(memo.attachments) { memo.attachments.filter { it.isImage } }
     val files = remember(memo.attachments) { memo.attachments.filterNot { it.isImage } }
-    val archived = memo.state.equals(MemosState.ARCHIVED, ignoreCase = true)
-    val dateText = remember(memo.displayTimeEpochMs) { formatMemoDate(memo.displayTimeEpochMs) }
-    val metaParts = buildList {
-        if (dateText.isNotBlank()) add(dateText)
-        add(visibilityLabel(memo.visibility))
-        if (archived) add(stringResource(R.string.notes_archived_title))
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        if (memo.pinned) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Pin),
-                contentDescription = stringResource(R.string.notes_pinned),
-                tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp),
-            )
-        }
-        Text(
-            text = metaParts.joinToString(" · "),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-    }
+    MemoMetaRow(memo = memo, modifier = Modifier.padding(horizontal = 16.dp))
     Card(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(16.dp),

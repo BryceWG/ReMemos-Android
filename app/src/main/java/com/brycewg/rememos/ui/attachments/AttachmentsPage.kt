@@ -315,13 +315,13 @@ fun AttachmentsPage(
                                             modifier = Modifier
                                                 .size(24.dp)
                                                 .clip(CircleShape)
-                                                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                                                .background(MiuixTheme.colorScheme.tertiaryContainer),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
                                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Notes),
                                                 contentDescription = stringResource(R.string.attachments_owner_memo),
-                                                tint = MiuixTheme.colorScheme.primary,
+                                                tint = MiuixTheme.colorScheme.onTertiaryContainer,
                                                 modifier = Modifier.size(15.dp),
                                             )
                                         }
@@ -374,7 +374,7 @@ private fun AttachmentGridTile(
             .background(MiuixTheme.colorScheme.surfaceContainer)
             .border(
                 1.dp,
-                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.15f),
+                MiuixTheme.colorScheme.dividerLine,
                 RoundedCornerShape(10.dp),
             )
             .clickable(onClick = onClick),

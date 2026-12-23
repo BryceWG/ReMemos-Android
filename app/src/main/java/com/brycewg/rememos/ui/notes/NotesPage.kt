@@ -1,14 +1,14 @@
 package com.brycewg.rememos.ui.notes
 
+import top.yukonga.miuix.kmp.basic.FloatingToolbar
+import com.brycewg.rememos.ui.components.ReMemosChip
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.captionBar
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -49,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -64,7 +62,6 @@ import com.brycewg.rememos.R
 import com.brycewg.rememos.data.repository.SyncFailure
 import com.brycewg.rememos.data.repository.SyncFailureKind
 import com.brycewg.rememos.domain.model.MemoViewPreset
-import com.brycewg.rememos.domain.model.formatMemoDate
 import com.brycewg.rememos.data.update.DEFAULT_RELEASES_URL
 import com.brycewg.rememos.data.update.normalizeVersion
 import com.brycewg.rememos.ui.components.DialogActionRow
@@ -97,7 +94,7 @@ import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TabRow
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.TooltipBox
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -615,13 +612,11 @@ fun NotesPage(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val tagTabs = listOf("add" to "添加", "remove" to "移除", "replace" to "重命名")
-            TabRow(
+            TabRowWithContour(
                 tabs = tagTabs.map { it.second },
                 selectedTabIndex = tagTabs.indexOfFirst { it.first == batchTagTab }.coerceAtLeast(0),
                 onTabSelected = { batchTagTab = tagTabs[it].first },
                 modifier = Modifier.fillMaxWidth(),
-                minWidth = 72.dp,
-                maxWidth = 120.dp,
             )
             when (batchTagTab) {
                 "add" -> {
@@ -973,18 +968,11 @@ private fun ActiveFilterBar(
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 28.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        if (filter.hasActiveFilter) {
-            Text(
-                text = "当前筛选:",
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        }
         if (filter.view != MemoViewPreset.ALL) {
             FilterChip(
                 text = viewLabel(filter.view),
@@ -1033,44 +1021,15 @@ private fun FilterChip(
     showClose: Boolean = false,
     icon: top.yukonga.miuix.kmp.symbol.VariableSymbol? = null,
 ) {
-    Row(
-        modifier = Modifier
-            .defaultMinSize(minHeight = 40.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(
-                if (primary) {
-                    MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
-                } else {
-                    MiuixTheme.colorScheme.surfaceContainer
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (icon != null) {
-            Icon(
-                painter = rememberSymbolPainter(icon),
-                contentDescription = null,
-                tint = if (primary) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.size(15.dp),
-            )
-        }
-        Text(
-            text = text,
-            style = MiuixTheme.textStyles.footnote1,
-            color = if (primary) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-        )
-        if (showClose) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
-                contentDescription = null,
-                tint = if (primary) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.size(13.dp),
-            )
-        }
-    }
+    val scheme = MiuixTheme.colorScheme
+    ReMemosChip(
+        text = text,
+        onClick = onClick,
+        leadingSymbol = icon,
+        trailingSymbol = if (showClose) MiuixIcons.Symbol.Close1 else null,
+        containerColor = if (primary) scheme.surfaceContainerHighest else scheme.tertiaryContainer,
+        contentColor = if (primary) scheme.onSurface else scheme.onTertiaryContainer,
+    )
 }
 
 private fun viewLabel(view: MemoViewPreset): String = when (view) {
@@ -1117,21 +1076,22 @@ private fun BatchActionBar(
             .fillMaxWidth(0.9f)
             .padding(bottom = bottomInset),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 54.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+        FloatingToolbar(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 24.dp,
+            outSidePadding = PaddingValues(0.dp),
+            showDivider = true,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 if (uiState.batchBusy || uiState.batchProgress != null) {
                     Text(
                         text = uiState.batchProgress ?: "正在处理批量操作…",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp),
                     )
                 }
                 Row(
@@ -1260,22 +1220,18 @@ fun MemoCard(
     val files = remember(memo.attachments) { memo.attachments.filterNot { it.isImage } }
     val haptic = LocalHapticFeedback.current
     var contentOverflow by remember(memo.name) { mutableStateOf(false) }
-    val borderModifier = if (batchMode && selected) {
-        Modifier.border(
-            1.5.dp,
-            MiuixTheme.colorScheme.primary,
-            RoundedCornerShape(CardDefaults.CornerRadius),
-        )
-    } else {
-        Modifier
-    }
+    val borderModifier = Modifier.border(
+        if (batchMode && selected) 1.5.dp else 1.dp,
+        if (batchMode && selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.dividerLine,
+        RoundedCornerShape(CardDefaults.CornerRadius),
+    )
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .padding(bottom = 12.dp)
+            .padding(bottom = 10.dp)
             .then(borderModifier),
-        insideMargin = PaddingValues(16.dp),
+        insideMargin = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 14.dp),
         showIndication = true,
         onClick = onClick,
         onLongPress = onLongPress?.let { callback ->
@@ -1285,93 +1241,57 @@ fun MemoCard(
             }
         },
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = if (batchMode) 32.dp else 0.dp),
-            ) {
-                if (memo.content.isBlank()) {
-                    Text(
-                        text = stringResource(R.string.notes_empty_content),
-                        style = noteContentTextStyle(MiuixTheme.textStyles.body2),
-                        color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                        maxLines = 6,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    CollapsibleMarkdown(
-                        accountKey = memo.accountKey,
-                        name = memo.name,
-                        content = memo.content,
-                        updateTimeEpochMs = memo.updateTimeEpochMs,
-                        expanded = expanded,
-                        onToggleExpanded = onToggleExpanded,
-                        onTaskClick = onTaskClick,
-                        tasksEnabled = memo.canEditTasks && !batchMode,
-                        onOverflowChanged = { contentOverflow = it },
-                    )
-                }
-                if (images.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    ImageAttachmentGrid(
-                        images = images,
-                        onOpenImage = onOpenImage,
-                    )
-                }
-                if (files.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    FileAttachments(files = files)
-                }
-                if (memo.tags.isNotEmpty() && contentOverflow && !expanded) {
-                    Spacer(Modifier.height(8.dp))
-                    SingleLineTagRow(tags = memo.tags)
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = memoMetaLine(memo),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (memo.pinned) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Pin),
-                            contentDescription = stringResource(R.string.notes_pinned),
-                            tint = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                    if (memo.canModify && !batchMode) {
-                        ReMemosIconButton(
-                            symbol = MiuixIcons.Symbol.Edit,
-                            contentDescription = stringResource(R.string.notes_edit),
-                            onClick = onEdit,
-                            iconSize = 20.dp,
-                        )
-                    }
-                }
-            }
-            if (batchMode) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onClick),
-                    contentAlignment = Alignment.Center,
-                ) {
+        MemoMetaRow(memo = memo) {
+            // Same 32dp slot in both modes, so entering batch mode never shifts the card.
+            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                if (batchMode) {
                     Checkbox(
                         state = if (selected) ToggleableState.On else ToggleableState.Off,
-                        onClick = null,
+                        onClick = onClick,
+                    )
+                } else if (memo.canModify) {
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.Edit,
+                        contentDescription = stringResource(R.string.notes_edit),
+                        onClick = onEdit,
+                        iconSize = 17.dp,
+                        buttonSize = 32.dp,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                     )
                 }
             }
+        }
+        Spacer(Modifier.height(4.dp))
+        if (memo.content.isBlank()) {
+            Text(
+                text = stringResource(R.string.notes_empty_content),
+                style = noteContentTextStyle(MiuixTheme.textStyles.body2),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        } else {
+            CollapsibleMarkdown(
+                accountKey = memo.accountKey,
+                name = memo.name,
+                content = memo.content,
+                updateTimeEpochMs = memo.updateTimeEpochMs,
+                expanded = expanded,
+                onToggleExpanded = onToggleExpanded,
+                onTaskClick = onTaskClick,
+                tasksEnabled = memo.canEditTasks && !batchMode,
+                onOverflowChanged = { contentOverflow = it },
+            )
+        }
+        if (images.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            ImageAttachmentGrid(images = images, onOpenImage = onOpenImage)
+        }
+        if (files.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            FileAttachments(files = files)
+        }
+        if (memo.tags.isNotEmpty() && contentOverflow && !expanded) {
+            Spacer(Modifier.height(8.dp))
+            SingleLineTagRow(tags = memo.tags)
         }
     }
 }
@@ -1482,16 +1402,6 @@ fun visibilityLabel(visibility: String): String = when (visibility.uppercase()) 
     "PUBLIC" -> stringResource(R.string.visibility_public)
     "PROTECTED" -> stringResource(R.string.visibility_protected)
     else -> stringResource(R.string.visibility_private)
-}
-
-@Composable
-fun memoMetaLine(memo: MemoUiModel): String {
-    val parts = buildList {
-        val dateLabel = formatMemoDate(memo.displayTimeEpochMs)
-        if (dateLabel.isNotBlank()) add(dateLabel)
-        add(visibilityLabel(memo.visibility))
-    }
-    return parts.joinToString(" · ")
 }
 
 fun formatMemoTime(epochMs: Long, pattern: String = "yyyy-MM-dd HH:mm"): String {

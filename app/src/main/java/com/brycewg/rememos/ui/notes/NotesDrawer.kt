@@ -1,5 +1,6 @@
 package com.brycewg.rememos.ui.notes
 
+import com.brycewg.rememos.ui.theme.rememosHeatColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -132,10 +132,8 @@ fun NotesDrawer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer)
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -146,7 +144,8 @@ fun NotesDrawer(
                     text = "${calYear}年${calMonth}月",
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 8.dp),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ReMemosIconButton(
@@ -180,7 +179,10 @@ fun NotesDrawer(
                     )
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 listOf("日", "一", "二", "三", "四", "五", "六").forEach { label ->
                     Text(
                         text = label,
@@ -200,65 +202,44 @@ fun NotesDrawer(
                 .filter { week -> week.any { it.year == calYear && it.monthValue == calMonth } }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 weeks.forEach { week ->
-                    Row(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         week.forEach { day ->
                             val key = day.toString()
                             val inMonth = day.monthValue == calMonth
                             val count = dateCounts[key] ?: 0
                             val selected = activeFilter.date == key
                             val isToday = key == todayKey
+                            val (heatBackground, heatContent) = rememosHeatColors(if (inMonth) count else 0)
+                            val shape = RoundedCornerShape(8.dp)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .defaultMinSize(minHeight = 34.dp)
+                                    .clip(shape)
+                                    .background(heatBackground)
+                                    .then(
+                                        when {
+                                            selected -> Modifier.border(2.dp, MiuixTheme.colorScheme.primary, shape)
+                                            isToday -> Modifier.border(1.dp, MiuixTheme.colorScheme.onSurface, shape)
+                                            else -> Modifier
+                                        },
+                                    )
                                     .clickable { onToggleDate(key) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .then(
-                                                when {
-                                                    selected -> Modifier
-                                                        .clip(CircleShape)
-                                                        .background(MiuixTheme.colorScheme.primary)
-                                                    isToday -> Modifier.border(
-                                                        1.5.dp,
-                                                        MiuixTheme.colorScheme.primary,
-                                                        CircleShape,
-                                                    )
-                                                    else -> Modifier
-                                                },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = day.dayOfMonth.toString(),
-                                            style = MiuixTheme.textStyles.footnote1,
-                                            color = when {
-                                                selected -> MiuixTheme.colorScheme.onPrimary
-                                                isToday -> MiuixTheme.colorScheme.primary
-                                                inMonth -> MiuixTheme.colorScheme.onSurface
-                                                else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f)
-                                            },
-                                            fontWeight = if (isToday || selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        )
-                                    }
-                                    if (count > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(top = 1.dp)
-                                                .size(4.dp)
-                                                .clip(CircleShape)
-                                                .background(MiuixTheme.colorScheme.primary),
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = day.dayOfMonth.toString(),
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = if (inMonth) heatContent else MiuixTheme.colorScheme.disabledOnSurface,
+                                    fontWeight = if (isToday || selected || (inMonth && count > 0)) {
+                                        FontWeight.Medium
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                )
                             }
                         }
                     }
@@ -269,6 +250,7 @@ fun NotesDrawer(
         // View presets
         Text(
             text = "视图",
+            modifier = Modifier.padding(start = 8.dp),
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontWeight = FontWeight.Medium,
@@ -284,19 +266,23 @@ fun NotesDrawer(
             views.forEach { (view, label, icon) ->
                 val selected = activeFilter.view == view && activeFilter.tag.isBlank() && activeFilter.date.isBlank()
                 val bg = if (selected) {
-                    MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    MiuixTheme.colorScheme.surfaceContainerHighest
                 } else {
                     Color.Transparent
                 }
-                val fg = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
+                val fg = if (selected) {
+                    MiuixTheme.colorScheme.onSurface
+                } else {
+                    MiuixTheme.colorScheme.onSurfaceSecondary
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(bg)
                         .clickable { onSelectView(view) }
-                        .defaultMinSize(minHeight = 40.dp)
-                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                        .defaultMinSize(minHeight = 38.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -324,6 +310,7 @@ fun NotesDrawer(
         ) {
             Text(
                 text = "标签",
+                modifier = Modifier.padding(start = 8.dp),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontWeight = FontWeight.Medium,
@@ -338,6 +325,9 @@ fun NotesDrawer(
                     if (allExpanded) onCollapseAllTags() else onExpandAllTags()
                 },
                 enabled = !busy,
+                iconSize = 16.dp,
+                buttonSize = 32.dp,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
             )
         }
         if (uiState.tagTree.isEmpty()) {
@@ -413,7 +403,7 @@ private fun TagTreeNode(
     val collapsed = node.fullPath in collapsedTags
     val active = activeTag == node.fullPath
     val bg = if (active) {
-        MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+        MiuixTheme.colorScheme.tertiaryContainer
     } else {
         Color.Transparent
     }
@@ -422,7 +412,8 @@ private fun TagTreeNode(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
-            .padding(start = (depth * 14).dp, top = 1.dp, bottom = 1.dp),
+            .defaultMinSize(minHeight = 36.dp)
+            .padding(start = (depth * 16).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (hasChildren) {
@@ -432,26 +423,28 @@ private fun TagTreeNode(
                     if (collapsed) R.string.drawer_tag_expand else R.string.drawer_tag_collapse,
                 ),
                 onClick = { onToggleExpanded(node.fullPath) },
-                iconSize = 15.dp,
+                iconSize = 13.dp,
+                buttonSize = 32.dp,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
             )
         } else {
-            Spacer(Modifier.width(40.dp))
+            Spacer(Modifier.width(32.dp))
         }
         Row(
             modifier = Modifier
                 .weight(1f)
                 .clickable { onToggleTag(node.fullPath) }
-                .padding(vertical = 8.dp),
+                .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = node.segment,
+                text = "# ${node.segment}",
                 style = MiuixTheme.textStyles.body2,
                 color = if (active) {
-                    MiuixTheme.colorScheme.primary
+                    MiuixTheme.colorScheme.onTertiaryContainer
                 } else {
-                    MiuixTheme.colorScheme.onSurface
+                    MiuixTheme.colorScheme.onSurfaceSecondary
                 },
                 fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
@@ -469,8 +462,9 @@ private fun TagTreeNode(
             contentDescription = stringResource(R.string.drawer_tag_more),
             onClick = { if (actionsEnabled) onTagMore(node.fullPath) },
             enabled = actionsEnabled,
-            iconSize = 16.dp,
-            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            iconSize = 15.dp,
+            buttonSize = 32.dp,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
         )
     }
     if (hasChildren && !collapsed) {

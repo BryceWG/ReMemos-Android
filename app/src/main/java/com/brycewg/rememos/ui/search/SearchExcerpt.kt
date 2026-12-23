@@ -34,24 +34,54 @@ private fun cleanMarkdownLines(content: String): List<String> {
     return result
 }
 
+/** Whitespace-separated search terms, matching how the query itself is evaluated. */
+private fun searchTerms(query: String): List<String> =
+    query.trim().split(spacesPattern).filter { it.isNotEmpty() && it != "#" }.distinctBy { it.lowercase() }
+
+/** Sorted, non-overlapping character ranges of every query term found in [text]. */
+internal fun searchHighlightRanges(text: String, query: String): List<IntRange> {
+    val hits = ArrayList<IntRange>()
+    for (term in searchTerms(query)) {
+        var from = text.indexOf(term, ignoreCase = true)
+        while (from >= 0) {
+            hits.add(from until from + term.length)
+            from = text.indexOf(term, startIndex = from + term.length, ignoreCase = true)
+        }
+    }
+    hits.sortBy { it.first }
+    val merged = ArrayList<IntRange>()
+    for (hit in hits) {
+        val last = merged.lastOrNull()
+        if (last != null && hit.first <= last.last + 1) {
+            merged[merged.lastIndex] = last.first..maxOf(last.last, hit.last)
+        } else {
+            merged.add(hit)
+        }
+    }
+    return merged
+}
+
 /**
  * Removes Markdown markers, drops blank lines, then takes at most [maxLines] lines around the
- * first query hit (trimming a long hit line near the hit so the keyword stays visible).
+ * line that matches most query terms (plain keywords outrank #tags). A long hit line is trimmed
+ * near the hit so the keyword stays visible.
  */
 fun buildSearchExcerpt(content: String, query: String, maxLines: Int = 3): String {
     val lines = cleanMarkdownLines(content)
     if (lines.isEmpty() || maxLines <= 0) return ""
-    val normalizedQuery = query.trim().lowercase()
+    val terms = searchTerms(query).sortedBy { it.startsWith("#") }
     var hitLine = -1
     var hitColumn = -1
-    if (normalizedQuery.isNotEmpty()) {
-        for (index in lines.indices) {
-            val column = lines[index].lowercase().indexOf(normalizedQuery)
-            if (column >= 0) {
-                hitLine = index
-                hitColumn = column
-                break
-            }
+    var hitLength = 0
+    var bestScore = 0
+    for (index in lines.indices) {
+        val matched = terms.filter { lines[index].contains(it, ignoreCase = true) }
+        val score = matched.sumOf { term -> if (term.startsWith("#")) 1L else 100L }.toInt()
+        if (score > bestScore) {
+            bestScore = score
+            hitLine = index
+            hitColumn = lines[index].indexOf(matched.first(), ignoreCase = true)
+            hitLength = matched.first().length
         }
     }
     val start: Int
@@ -69,7 +99,7 @@ fun buildSearchExcerpt(content: String, query: String, maxLines: Int = 3): Strin
         var line = lines[index]
         if (index == hitLine && line.length > 96) {
             val from = (hitColumn - 24).coerceAtLeast(0)
-            val to = (hitColumn + normalizedQuery.length + 48).coerceAtMost(line.length)
+            val to = (hitColumn + hitLength + 48).coerceAtMost(line.length)
             line = buildString {
                 if (from > 0) append('…')
                 append(line.substring(from, to))

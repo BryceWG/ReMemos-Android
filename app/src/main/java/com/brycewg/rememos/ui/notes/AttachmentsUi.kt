@@ -1,5 +1,9 @@
 package com.brycewg.rememos.ui.notes
 
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,27 +85,27 @@ fun ImageAttachmentGrid(
         ImageGridLayout.Empty -> Unit
         ImageGridLayout.One -> RemoteImageTile(
             attachment = images[0],
-            modifier = modifier.fillMaxWidth().height(240.dp),
+            modifier = modifier.fillMaxWidth().height(200.dp),
             onClick = { onOpenImage(images, 0) },
         )
         ImageGridLayout.Two -> Row(
             modifier = modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RemoteImageTile(images[0], Modifier.weight(1f).height(190.dp)) { onOpenImage(images, 0) }
-            RemoteImageTile(images[1], Modifier.weight(1f).height(190.dp)) { onOpenImage(images, 1) }
+            RemoteImageTile(images[0], Modifier.weight(1f).height(150.dp)) { onOpenImage(images, 0) }
+            RemoteImageTile(images[1], Modifier.weight(1f).height(150.dp)) { onOpenImage(images, 1) }
         }
         ImageGridLayout.Three -> Row(
             modifier = modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RemoteImageTile(images[0], Modifier.weight(1.25f).height(258.dp)) { onOpenImage(images, 0) }
+            RemoteImageTile(images[0], Modifier.weight(1.25f).height(208.dp)) { onOpenImage(images, 0) }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                RemoteImageTile(images[1], Modifier.fillMaxWidth().height(125.dp)) { onOpenImage(images, 1) }
-                RemoteImageTile(images[2], Modifier.fillMaxWidth().height(125.dp)) { onOpenImage(images, 2) }
+                RemoteImageTile(images[1], Modifier.fillMaxWidth().height(100.dp)) { onOpenImage(images, 1) }
+                RemoteImageTile(images[2], Modifier.fillMaxWidth().height(100.dp)) { onOpenImage(images, 2) }
             }
         }
         ImageGridLayout.Grid -> Column(
@@ -144,12 +148,12 @@ private fun RemoteImageTile(
     }
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MiuixTheme.colorScheme.secondaryContainer)
             .border(
                 1.dp,
-                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.15f),
-                RoundedCornerShape(10.dp),
+                MiuixTheme.colorScheme.dividerLine,
+                RoundedCornerShape(8.dp),
             )
             .clickable(onClick = onClick),
     ) {
@@ -176,17 +180,23 @@ fun FileAttachments(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MiuixTheme.colorScheme.secondaryContainer)
                     .border(
                         1.dp,
-                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.15f),
-                        RoundedCornerShape(10.dp),
+                        MiuixTheme.colorScheme.dividerLine,
+                        RoundedCornerShape(8.dp),
                     )
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.File),
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(16.dp),
+                )
                 Text(
                     text = file.filename,
                     style = MiuixTheme.textStyles.footnote1,

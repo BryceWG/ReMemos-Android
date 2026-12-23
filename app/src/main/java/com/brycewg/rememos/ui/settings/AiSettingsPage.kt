@@ -251,8 +251,8 @@ fun AiSettingsPage(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         SettingsHint("用于 AI 标签建议、Markdown 排版、多风格润色与图片描述；笔记内容会发送给所填服务商。API Key 加密存储，本页已禁用截屏。")
                         if (keyStatus.chatKeyDecryptFailed) {
@@ -274,8 +274,8 @@ fun AiSettingsPage(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         SettingsTextField(
                             value = chatBaseUrl,
@@ -358,8 +358,8 @@ fun AiSettingsPage(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         SettingsHint("使用 OpenAI /embeddings 接口自动适配返回维度；配置后会自动发送新增和修改的笔记内容。")
                         if (keyStatus.embeddingKeyDecryptFailed) {
@@ -388,8 +388,8 @@ fun AiSettingsPage(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         SettingsTextField(
                             value = embedBaseUrl,

@@ -1,16 +1,18 @@
 package com.brycewg.rememos.ui.search
 
+import com.brycewg.rememos.ui.notes.MemoMetaRow
+import com.brycewg.rememos.ui.components.SingleLineTagRow
+import com.brycewg.rememos.ui.components.ReMemosChip
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,8 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -41,7 +40,6 @@ import com.brycewg.rememos.R
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.ui.components.ReMemosIconButton
-import com.brycewg.rememos.ui.notes.memoMetaLine
 import com.brycewg.rememos.ui.theme.noteContentTextStyle
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import com.brycewg.rememos.data.local.MemoLocalStore
@@ -60,7 +58,6 @@ import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchPage(
     account: AccountInfo,
@@ -150,23 +147,14 @@ fun SearchPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = 28.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     state.tagSuggestions.take(12).forEach { item ->
-                        Text(
+                        ReMemosChip(
                             text = "#${item.tag} · ${item.count}",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                                .clickable { viewModel.appendTag(item.tag) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            onClick = { viewModel.appendTag(item.tag) },
                         )
                     }
                 }
@@ -249,19 +237,18 @@ fun SearchPage(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp)
-                                    .padding(bottom = 10.dp),
+                                    .padding(bottom = 10.dp)
+                                    .border(
+                                        1.dp,
+                                        MiuixTheme.colorScheme.dividerLine,
+                                        RoundedCornerShape(CardDefaults.CornerRadius),
+                                    ),
                                 insideMargin = PaddingValues(16.dp),
                                 showIndication = true,
                                 onClick = { onOpenDetail(memo.name) },
                             ) {
-                                if (memo.state.equals("ARCHIVED", ignoreCase = true)) {
-                                    Text(
-                                        text = "已归档",
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = MiuixTheme.colorScheme.primary,
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                }
+                                MemoMetaRow(memo = memo)
+                                Spacer(Modifier.height(6.dp))
                                 val excerpt = remember(memo.content, state.query) {
                                     if (memo.content.isBlank()) {
                                         "（空白笔记）"
@@ -282,25 +269,8 @@ fun SearchPage(
                                 )
                                 if (memo.tags.isNotEmpty()) {
                                     Spacer(Modifier.height(6.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        memo.tags.take(6).forEach { tag ->
-                                            Text(
-                                                text = "#$tag",
-                                                style = MiuixTheme.textStyles.footnote1,
-                                                color = MiuixTheme.colorScheme.primary,
-                                            )
-                                        }
-                                    }
+                                    SingleLineTagRow(tags = memo.tags)
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = memoMetaLine(memo),
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
                             }
                         }
                     }
@@ -311,23 +281,10 @@ fun SearchPage(
 }
 
 private fun highlightQuery(text: String, query: String, color: Color): AnnotatedString {
-    val trimmed = query.trim()
-    if (trimmed.isEmpty()) return AnnotatedString(text)
-    val lowerText = text.lowercase()
-    val lowerQuery = trimmed.lowercase()
-    val builder = AnnotatedString.Builder()
-    var cursor = 0
-    while (cursor < text.length) {
-        val hit = lowerText.indexOf(lowerQuery, cursor)
-        if (hit < 0) {
-            builder.append(text.substring(cursor))
-            break
-        }
-        if (hit > cursor) builder.append(text.substring(cursor, hit))
-        builder.pushStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium))
-        builder.append(text.substring(hit, (hit + trimmed.length).coerceAtMost(text.length)))
-        builder.pop()
-        cursor = hit + trimmed.length
+    val builder = AnnotatedString.Builder(text)
+    val style = SpanStyle(color = color, fontWeight = FontWeight.Medium)
+    for (range in searchHighlightRanges(text, query)) {
+        builder.addStyle(style, range.first, range.last + 1)
     }
     return builder.toAnnotatedString()
 }

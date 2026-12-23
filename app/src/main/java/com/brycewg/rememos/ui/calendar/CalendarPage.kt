@@ -1,5 +1,7 @@
 package com.brycewg.rememos.ui.calendar
 
+import com.brycewg.rememos.ui.theme.rememosHeatColors
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,11 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -137,7 +137,7 @@ fun CalendarPage(
                 ) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        insideMargin = PaddingValues(16.dp),
+                        insideMargin = PaddingValues(12.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -147,9 +147,10 @@ fun CalendarPage(
                             ) {
                                 Text(
                                     text = "${state.year}年${state.month}月",
-                                    style = MiuixTheme.textStyles.title2,
+                                    style = MiuixTheme.textStyles.title3,
                                     color = MiuixTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(start = 6.dp),
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     ReMemosIconButton(
@@ -189,6 +190,11 @@ fun CalendarPage(
                                 .filter { week ->
                                     week.any { it.year == state.year && it.monthValue == state.month }
                                 }
+                            val dayLineHeight = MiuixTheme.textStyles.body2.lineHeight
+                            val countLineHeight = MiuixTheme.textStyles.footnote2.lineHeight
+                            val cellHeight = with(LocalDensity.current) {
+                                maxOf(48.dp, dayLineHeight.toDp() + countLineHeight.toDp() + 8.dp)
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 weeks.forEach { week ->
                                     Row(
@@ -201,79 +207,57 @@ fun CalendarPage(
                                             val names = state.monthMap[dateKey].orEmpty()
                                             val isToday = dateKey == state.todayKey
                                             val isSelected = state.selectedDate == dateKey
-                                            Box(
+                                            val count = if (inMonth) names.size else 0
+                                            val (heatBackground, heatContent) = rememosHeatColors(count)
+                                            val shape = RoundedCornerShape(10.dp)
+                                            Column(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .height(48.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable { calendarViewModel.selectDate(dateKey) },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(28.dp)
-                                                            .then(
-                                                                when {
-                                                                    isSelected -> Modifier
-                                                                        .clip(CircleShape)
-                                                                        .background(MiuixTheme.colorScheme.primary)
-                                                                    isToday -> Modifier.border(
-                                                                        1.5.dp,
-                                                                        MiuixTheme.colorScheme.primary,
-                                                                        CircleShape,
-                                                                    )
-                                                                    else -> Modifier
-                                                                },
-                                                            ),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        Text(
-                                                            text = day.dayOfMonth.toString(),
-                                                            style = MiuixTheme.textStyles.footnote1,
-                                                            color = when {
-                                                                isSelected -> MiuixTheme.colorScheme.onPrimary
-                                                                isToday -> MiuixTheme.colorScheme.primary
-                                                                inMonth -> MiuixTheme.colorScheme.onSurface
-                                                                else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f)
-                                                            },
-                                                            fontWeight = if (isToday || isSelected) {
-                                                                FontWeight.SemiBold
-                                                            } else {
-                                                                FontWeight.Normal
-                                                            },
-                                                        )
-                                                    }
-                                                    if (names.isNotEmpty()) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .height(16.dp)
-                                                                .clip(RoundedCornerShape(999.dp))
-                                                                .background(
-                                                                    if (isSelected) {
-                                                                        MiuixTheme.colorScheme.primary
-                                                                    } else {
-                                                                        MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                                                    },
-                                                                )
-                                                                .padding(horizontal = 4.dp),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Text(
-                                                                text = names.size.toString(),
-                                                                style = MiuixTheme.textStyles.footnote2,
-                                                                color = if (isSelected) {
-                                                                    MiuixTheme.colorScheme.onPrimary
-                                                                } else {
-                                                                    MiuixTheme.colorScheme.primary
-                                                                },
-                                                                maxLines = 1,
+                                                    .height(cellHeight)
+                                                    .clip(shape)
+                                                    .background(heatBackground)
+                                                    .then(
+                                                        when {
+                                                            isSelected -> Modifier.border(
+                                                                2.dp,
+                                                                MiuixTheme.colorScheme.primary,
+                                                                shape,
                                                             )
-                                                        }
-                                                    }
+                                                            isToday -> Modifier.border(
+                                                                1.dp,
+                                                                MiuixTheme.colorScheme.onSurface,
+                                                                shape,
+                                                            )
+                                                            else -> Modifier
+                                                        },
+                                                    )
+                                                    .clickable { calendarViewModel.selectDate(dateKey) },
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center,
+                                            ) {
+                                                Text(
+                                                    text = day.dayOfMonth.toString(),
+                                                    style = MiuixTheme.textStyles.body2,
+                                                    color = if (inMonth) {
+                                                        heatContent
+                                                    } else {
+                                                        MiuixTheme.colorScheme.disabledOnSurface
+                                                    },
+                                                    fontWeight = if (isToday || isSelected || count > 0) {
+                                                        FontWeight.Medium
+                                                    } else {
+                                                        FontWeight.Normal
+                                                    },
+                                                    maxLines = 1,
+                                                )
+                                                if (count > 0) {
+                                                    Text(
+                                                        text = "$count 条",
+                                                        style = MiuixTheme.textStyles.footnote2,
+                                                        color = heatContent,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                    )
                                                 }
                                             }
                                         }

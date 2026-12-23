@@ -163,22 +163,22 @@ fun SettingsActionPill(
 ) {
     val scheme = MiuixTheme.colorScheme
     val bg = when {
-        !enabled -> scheme.surfaceContainer
-        selected -> scheme.primary.copy(alpha = 0.14f)
-        else -> scheme.surfaceContainer
+        !enabled -> scheme.secondaryContainer
+        selected -> scheme.tertiaryContainer
+        else -> scheme.secondaryContainer
     }
     val fg = when {
         !enabled -> scheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
-        selected -> scheme.primary
+        selected -> scheme.onTertiaryContainer
         else -> scheme.onSurface
     }
     Box(
         modifier = modifier
-            .defaultMinSize(minHeight = 40.dp)
+            .defaultMinSize(minHeight = 36.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

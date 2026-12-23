@@ -1,5 +1,6 @@
 package com.brycewg.rememos.ui.editor
 
+import com.brycewg.rememos.ui.components.ReMemosChip
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -436,22 +436,11 @@ fun EditorPage(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         tagSuggestions.forEach { tag ->
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 40.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                                    .clickable(enabled = inputEnabled) {
-                                        applyEdit(applyTagSuggestion(editorText, cursor, tag))
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                            ) {
-                                Text(
-                                    text = "#$tag",
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.primary,
-                                )
-                            }
+                            ReMemosChip(
+                                text = "#$tag",
+                                onClick = { applyEdit(applyTagSuggestion(editorText, cursor, tag)) },
+                                enabled = inputEnabled,
+                            )
                         }
                     }
                 }
@@ -727,9 +716,9 @@ fun EditorPage(
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
                                         if (checked) {
-                                            MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            MiuixTheme.colorScheme.tertiaryContainer
                                         } else {
-                                            MiuixTheme.colorScheme.surfaceContainer
+                                            MiuixTheme.colorScheme.secondaryContainer
                                         },
                                     )
                                     .clickable { viewModel.toggleAiTag(suggestion.tag) }
@@ -995,9 +984,9 @@ private fun EditorAttachmentsPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(MiuixTheme.colorScheme.surfaceContainer)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1026,9 +1015,9 @@ private fun EditorAttachmentsPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MiuixTheme.colorScheme.surfaceContainer)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(

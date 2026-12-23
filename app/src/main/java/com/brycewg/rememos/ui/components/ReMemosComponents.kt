@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ fun ReMemosIconButton(
     enabled: Boolean = true,
     tint: Color = MiuixTheme.colorScheme.onSurface,
     iconSize: Dp = 22.dp,
+    buttonSize: Dp = 40.dp,
     tooltipEnabled: Boolean = true,
 ) {
     val resolvedTint = if (enabled) tint else tint.copy(alpha = 0.38f)
@@ -60,12 +62,63 @@ fun ReMemosIconButton(
         IconButton(
             onClick = onClick,
             enabled = enabled,
+            minWidth = buttonSize,
+            minHeight = buttonSize,
         ) {
             Icon(
                 painter = rememberSymbolPainter(symbol),
                 contentDescription = contentDescription,
                 tint = resolvedTint,
                 modifier = Modifier.size(iconSize),
+            )
+        }
+    }
+}
+
+/** Compact pill for tags and active filters; Compose extends its touch target beyond 32dp. */
+@Composable
+fun ReMemosChip(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingSymbol: VariableSymbol? = null,
+    trailingSymbol: VariableSymbol? = null,
+    containerColor: Color = MiuixTheme.colorScheme.tertiaryContainer,
+    contentColor: Color = MiuixTheme.colorScheme.onTertiaryContainer,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(containerColor)
+            .clickable(enabled = enabled, onClick = onClick)
+            .defaultMinSize(minHeight = 32.dp)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (leadingSymbol != null) {
+            Icon(
+                painter = rememberSymbolPainter(leadingSymbol),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.footnote1,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 240.dp),
+        )
+        if (trailingSymbol != null) {
+            Icon(
+                painter = rememberSymbolPainter(trailingSymbol),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(12.dp),
             )
         }
     }

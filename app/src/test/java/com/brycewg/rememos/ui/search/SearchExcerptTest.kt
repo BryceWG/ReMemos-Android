@@ -1,5 +1,6 @@
 package com.brycewg.rememos.ui.search
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,5 +41,20 @@ class SearchExcerptTest {
     @Test
     fun emptyContentReturnsEmptyExcerpt() {
         assertTrue(buildSearchExcerpt("   \n\n``` \n```", "x").isEmpty())
+    }
+
+    @Test
+    fun excerptPrefersKeywordLineOverTagLine() {
+        val content = "#工作\n第二行\n第三行\n第四行\n第五行 周报 内容"
+        val excerpt = buildSearchExcerpt(content, "#工作 周报")
+        assertTrue(excerpt.contains("周报"))
+    }
+
+    @Test
+    fun highlightsEveryTermAndMergesOverlaps() {
+        assertEquals(listOf(0..2, 4..5), searchHighlightRanges("#工作 周报 内容", "#工作 周报"))
+        assertEquals(listOf(0..3), searchHighlightRanges("abcd", "abc bcd"))
+        assertEquals(listOf(0..1, 3..4), searchHighlightRanges("Go go", "GO"))
+        assertTrue(searchHighlightRanges("text", "  ").isEmpty())
     }
 }
