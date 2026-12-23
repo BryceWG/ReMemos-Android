@@ -336,11 +336,9 @@ private fun MarkdownTaskCheckbox(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
-    // The 40dp touch target overflows a compact 24dp row without increasing line height.
+    // Keep the touchable checkbox layout at 40dp so accessibility bounds stay >= 40dp.
     Box(
-        modifier = Modifier
-            .size(width = 28.dp, height = 24.dp)
-            .wrapContentSize(Alignment.Center, unbounded = true),
+        modifier = Modifier.size(40.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(

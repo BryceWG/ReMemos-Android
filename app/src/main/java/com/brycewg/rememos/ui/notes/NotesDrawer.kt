@@ -1,6 +1,7 @@
 package com.brycewg.rememos.ui.notes
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,13 +17,14 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -46,27 +48,22 @@ import com.brycewg.rememos.domain.model.TagNode
 import com.brycewg.rememos.domain.model.localDateKey
 import com.brycewg.rememos.domain.model.shiftMonth
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.CollapseList
-import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
 import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
+import top.yukonga.miuix.kmp.icon.symbol.ExpandMore2
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.ListView
-import top.yukonga.miuix.kmp.icon.symbol.OnThisDay
 import top.yukonga.miuix.kmp.icon.symbol.Pin
-import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
+import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
-import top.yukonga.miuix.kmp.icon.symbol.Tags
-import top.yukonga.miuix.kmp.icon.symbol.Tasks
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
 import com.brycewg.rememos.ui.components.ReMemosIconButton
+import com.brycewg.rememos.ui.components.todaySymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
@@ -95,6 +92,7 @@ fun NotesDrawer(
     var calYear by rememberSaveable { mutableIntStateOf(LocalDate.now().year) }
     var calMonth by rememberSaveable { mutableIntStateOf(LocalDate.now().monthValue) }
     val todayKey = remember(zone) { localDateKey(System.currentTimeMillis(), zone) }
+    val todayDay = remember(zone) { LocalDate.now(zone).dayOfMonth }
     val activeFilter = uiState.filter
     val busy = uiState.batchBusy
 
@@ -109,7 +107,7 @@ fun NotesDrawer(
                 WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom),
             )
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
@@ -136,7 +134,7 @@ fun NotesDrawer(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(MiuixTheme.colorScheme.surfaceContainer)
-                .padding(10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
@@ -162,7 +160,7 @@ fun NotesDrawer(
                         },
                     )
                     ReMemosIconButton(
-                        symbol = MiuixIcons.Symbol.OnThisDay,
+                        symbol = todaySymbol(todayDay),
                         contentDescription = stringResource(R.string.drawer_today),
                         iconSize = 18.dp,
                         onClick = {
@@ -196,9 +194,12 @@ fun NotesDrawer(
             val month = YearMonth.of(calYear, calMonth)
             val first = month.atDay(1)
             val gridStart = first.minusDays((first.dayOfWeek.value % 7).toLong())
-            val days = (0 until 42).map { gridStart.plusDays(it.toLong()) }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                days.chunked(7).forEach { week ->
+            val weeks = (0 until 42)
+                .map { gridStart.plusDays(it.toLong()) }
+                .chunked(7)
+                .filter { week -> week.any { it.year == calYear && it.monthValue == calMonth } }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                weeks.forEach { week ->
                     Row(modifier = Modifier.fillMaxWidth()) {
                         week.forEach { day ->
                             val key = day.toString()
@@ -206,41 +207,57 @@ fun NotesDrawer(
                             val count = dateCounts[key] ?: 0
                             val selected = activeFilter.date == key
                             val isToday = key == todayKey
-                            val bg = when {
-                                selected -> MiuixTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                count > 0 -> MiuixTheme.colorScheme.primary.copy(alpha = 0.08f)
-                                else -> Color.Transparent
-                            }
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(bg)
-                                    .clickable {
-                                        onToggleDate(key)
-                                    },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onToggleDate(key) },
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = day.dayOfMonth.toString(),
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = when {
-                                        selected -> MiuixTheme.colorScheme.primary
-                                        isToday -> MiuixTheme.colorScheme.onSurface
-                                        inMonth -> MiuixTheme.colorScheme.onSurface
-                                        else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f)
-                                    },
-                                    fontWeight = if (isToday || selected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                                if (count > 0) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(4.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(MiuixTheme.colorScheme.primary),
-                                    )
+                                            .size(26.dp)
+                                            .then(
+                                                when {
+                                                    selected -> Modifier
+                                                        .clip(CircleShape)
+                                                        .background(MiuixTheme.colorScheme.primary)
+                                                    isToday -> Modifier.border(
+                                                        1.5.dp,
+                                                        MiuixTheme.colorScheme.primary,
+                                                        CircleShape,
+                                                    )
+                                                    else -> Modifier
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = day.dayOfMonth.toString(),
+                                            style = MiuixTheme.textStyles.footnote1,
+                                            color = when {
+                                                selected -> MiuixTheme.colorScheme.onPrimary
+                                                isToday -> MiuixTheme.colorScheme.primary
+                                                inMonth -> MiuixTheme.colorScheme.onSurface
+                                                else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f)
+                                            },
+                                            fontWeight = if (isToday || selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    }
+                                    if (count > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 1.dp)
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(MiuixTheme.colorScheme.primary),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -258,7 +275,7 @@ fun NotesDrawer(
         )
         val views = listOf(
             Triple(MemoViewPreset.ALL, "全部笔记", MiuixIcons.Symbol.ListView),
-            Triple(MemoViewPreset.TASKS, "未完成待办", MiuixIcons.Symbol.Tasks),
+            Triple(MemoViewPreset.TASKS, "未完成待办", MiuixIcons.Symbol.SelectAll),
             Triple(MemoViewPreset.ATTACHMENTS, "含附件", MiuixIcons.Symbol.File),
             Triple(MemoViewPreset.PINNED, "已置顶", MiuixIcons.Symbol.Pin),
             Triple(MemoViewPreset.ARCHIVED, "已归档", MiuixIcons.Symbol.Folder),
@@ -278,6 +295,7 @@ fun NotesDrawer(
                         .clip(RoundedCornerShape(8.dp))
                         .background(bg)
                         .clickable { onSelectView(view) }
+                        .defaultMinSize(minHeight = 40.dp)
                         .padding(horizontal = 8.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -304,23 +322,15 @@ fun NotesDrawer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Tags),
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = "标签",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
+            Text(
+                text = "标签",
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontWeight = FontWeight.Medium,
+            )
             val allExpanded = collapsedTags.isEmpty()
             ReMemosIconButton(
-                symbol = if (allExpanded) MiuixIcons.Symbol.CollapseList else MiuixIcons.Symbol.ExpandList,
+                symbol = MiuixIcons.Symbol.ExpandMore2,
                 contentDescription = stringResource(
                     if (allExpanded) R.string.drawer_collapse_all else R.string.drawer_expand_all,
                 ),
@@ -417,7 +427,7 @@ private fun TagTreeNode(
     ) {
         if (hasChildren) {
             ReMemosIconButton(
-                symbol = if (collapsed) MiuixIcons.Symbol.ExpandMore1 else MiuixIcons.Symbol.ExpandLess,
+                symbol = if (collapsed) MiuixIcons.Symbol.ChevronForward else MiuixIcons.Symbol.ExpandList,
                 contentDescription = stringResource(
                     if (collapsed) R.string.drawer_tag_expand else R.string.drawer_tag_collapse,
                 ),
@@ -455,7 +465,7 @@ private fun TagTreeNode(
             )
         }
         ReMemosIconButton(
-            symbol = MiuixIcons.Symbol.MoreCircle,
+            symbol = MiuixIcons.Symbol.More,
             contentDescription = stringResource(R.string.drawer_tag_more),
             onClick = { if (actionsEnabled) onTagMore(node.fullPath) },
             enabled = actionsEnabled,

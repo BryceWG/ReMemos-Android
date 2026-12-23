@@ -1,5 +1,6 @@
 package com.brycewg.rememos.ui.search
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,11 +10,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,8 +27,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,7 +52,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TabRow
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
@@ -104,9 +110,9 @@ fun SearchPage(
                 expanded = expanded,
                 onExpandedChange = { expanded = it },
                 label = if (state.mode == SearchMode.SEMANTIC) {
-                    "输入自然语言描述进行语义搜索"
+                    "描述你想找的内容"
                 } else {
-                    "搜索关键词或输入 #标签（例如 #日记/学习 笔记）"
+                    "搜索关键词或 #标签"
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -128,7 +134,7 @@ fun SearchPage(
                 stringResource(R.string.search_mode_keyword),
                 stringResource(R.string.search_mode_semantic),
             )
-            TabRow(
+            TabRowWithContour(
                 tabs = modeTabs,
                 selectedTabIndex = if (state.mode == SearchMode.KEYWORD) 0 else 1,
                 onTabSelected = { index ->
@@ -137,34 +143,30 @@ fun SearchPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp),
-                minWidth = 120.dp,
-                maxWidth = 200.dp,
             )
 
             if (state.mode == SearchMode.KEYWORD && state.tagSuggestions.isNotEmpty()) {
-                FlowRow(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 28.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "标签",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(vertical = 6.dp),
-                    )
                     state.tagSuggestions.take(12).forEach { item ->
                         Text(
                             text = "#${item.tag} · ${item.count}",
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
                                 .clickable { viewModel.appendTag(item.tag) }
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
                 }
@@ -207,7 +209,7 @@ fun SearchPage(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 24.dp),
+                            .padding(horizontal = 28.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -230,13 +232,13 @@ fun SearchPage(
                 else -> {
                     Text(
                         text = if (state.mode == SearchMode.SEMANTIC) {
-                            "语义匹配结果（Top ${state.results.size}）"
+                            "语义匹配结果 · ${state.results.size}"
                         } else {
-                            "匹配结果（${state.results.size}）"
+                            "匹配结果 · ${state.results.size}"
                         },
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(start = 28.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                     )
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -248,7 +250,7 @@ fun SearchPage(
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp)
                                     .padding(bottom = 10.dp),
-                                insideMargin = PaddingValues(14.dp),
+                                insideMargin = PaddingValues(16.dp),
                                 showIndication = true,
                                 onClick = { onOpenDetail(memo.name) },
                             ) {
@@ -260,11 +262,22 @@ fun SearchPage(
                                     )
                                     Spacer(Modifier.height(3.dp))
                                 }
+                                val excerpt = remember(memo.content, state.query) {
+                                    if (memo.content.isBlank()) {
+                                        "（空白笔记）"
+                                    } else {
+                                        buildSearchExcerpt(memo.content, state.query)
+                                    }
+                                }
+                                val highlightColor = MiuixTheme.colorScheme.primary
+                                val highlighted = remember(excerpt, state.query, highlightColor) {
+                                    highlightQuery(excerpt, state.query, highlightColor)
+                                }
                                 Text(
-                                    text = memo.content.ifBlank { "（空白笔记）" },
+                                    text = highlighted,
                                     style = noteContentTextStyle(MiuixTheme.textStyles.body2),
                                     color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 4,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (memo.tags.isNotEmpty()) {
@@ -295,4 +308,26 @@ fun SearchPage(
             }
         }
     }
+}
+
+private fun highlightQuery(text: String, query: String, color: Color): AnnotatedString {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return AnnotatedString(text)
+    val lowerText = text.lowercase()
+    val lowerQuery = trimmed.lowercase()
+    val builder = AnnotatedString.Builder()
+    var cursor = 0
+    while (cursor < text.length) {
+        val hit = lowerText.indexOf(lowerQuery, cursor)
+        if (hit < 0) {
+            builder.append(text.substring(cursor))
+            break
+        }
+        if (hit > cursor) builder.append(text.substring(cursor, hit))
+        builder.pushStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium))
+        builder.append(text.substring(hit, (hit + trimmed.length).coerceAtMost(text.length)))
+        builder.pop()
+        cursor = hit + trimmed.length
+    }
+    return builder.toAnnotatedString()
 }

@@ -35,7 +35,7 @@ fun ShellDrawerLayer(
 ) {
     val animationSpec = tween<Float>(durationMillis = 260)
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val drawerWidth = minOf(360.dp, maxWidth * 0.86f)
+        val drawerWidth = minOf(360.dp, maxWidth * 0.9f)
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = animationSpec),

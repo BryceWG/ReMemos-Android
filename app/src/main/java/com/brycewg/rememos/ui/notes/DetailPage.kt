@@ -3,19 +3,18 @@ package com.brycewg.rememos.ui.notes
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,8 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -44,6 +43,7 @@ import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.domain.model.formatMemoDate
 import com.brycewg.rememos.ui.components.DropdownItemIcon
+import com.brycewg.rememos.ui.components.visibilitySymbol
 import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.markdown.MarkdownContent
 import com.brycewg.rememos.ui.theme.noteContentTextStyle
@@ -54,7 +54,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
@@ -64,15 +63,14 @@ import top.yukonga.miuix.kmp.basic.TooltipBox
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
-import top.yukonga.miuix.kmp.icon.symbol.Backup
 import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Pin
+import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.icon.symbol.Share
-import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.icon.symbol.Unpin
 import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
@@ -205,7 +203,9 @@ fun DetailPage(
                                     DropdownItem(
                                         text = stringResource(R.string.detail_visibility),
                                         enabled = !isMutating,
-                                        icon = { modifier -> DropdownItemIcon(MiuixIcons.Symbol.Show, modifier) },
+                                        icon = { modifier ->
+                                            DropdownItemIcon(visibilitySymbol(memo.visibility), modifier)
+                                        },
                                         onClick = { showVisibilityDialog = true },
                                     ),
                                 )
@@ -218,7 +218,7 @@ fun DetailPage(
                                         enabled = !isMutating,
                                         icon = { modifier ->
                                             DropdownItemIcon(
-                                                if (archived) MiuixIcons.Symbol.Backup else MiuixIcons.Symbol.Folder,
+                                                if (archived) MiuixIcons.Symbol.Reset else MiuixIcons.Symbol.Folder,
                                                 modifier,
                                             )
                                         },
@@ -261,7 +261,7 @@ fun DetailPage(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (val current = state) {
@@ -338,6 +338,18 @@ fun DetailPage(
                 RadioButtonPreference(
                     title = visibilityLabel(value),
                     selected = selected,
+                    startAction = {
+                        Icon(
+                            painter = rememberSymbolPainter(visibilitySymbol(value)),
+                            contentDescription = null,
+                            tint = if (selected) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
                     onClick = {
                         showVisibilityDialog = false
                         viewModel.setVisibility(value)
@@ -362,7 +374,6 @@ fun DetailPage(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailContent(
     memo: MemoUiModel,
@@ -371,25 +382,34 @@ private fun DetailContent(
 ) {
     val images = remember(memo.attachments) { memo.attachments.filter { it.isImage } }
     val files = remember(memo.attachments) { memo.attachments.filterNot { it.isImage } }
-    if (memo.pinned) {
-        Text(
-            text = stringResource(R.string.notes_pinned),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.primary,
-        )
+    val archived = memo.state.equals(MemosState.ARCHIVED, ignoreCase = true)
+    val dateText = remember(memo.displayTimeEpochMs) { formatMemoDate(memo.displayTimeEpochMs) }
+    val metaParts = buildList {
+        if (dateText.isNotBlank()) add(dateText)
+        add(visibilityLabel(memo.visibility))
+        if (archived) add(stringResource(R.string.notes_archived_title))
     }
-    if (memo.state.equals(MemosState.ARCHIVED, ignoreCase = true)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (memo.pinned) {
+            Icon(
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Pin),
+                contentDescription = stringResource(R.string.notes_pinned),
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+            )
+        }
         Text(
-            text = stringResource(R.string.notes_archived_title),
+            text = metaParts.joinToString(" · "),
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
     }
-    Text(
-        text = formatMemoDate(memo.displayTimeEpochMs),
-        style = MiuixTheme.textStyles.footnote1,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-    )
     Card(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(16.dp),
@@ -411,51 +431,27 @@ private fun DetailContent(
                 tasksEnabled = memo.canEditTasks,
             )
         }
-    }
-    if (images.isNotEmpty()) {
-        ImageAttachmentGrid(
-            images = images,
-            onOpenImage = onOpenImage,
-        )
-    }
-    if (files.isNotEmpty()) {
-        FileAttachments(files = files)
-    }
-    if (memo.tags.isNotEmpty()) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            memo.tags.forEach { tag ->
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = "#$tag",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.primary,
-                    )
-                }
-            }
+        if (images.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            ImageAttachmentGrid(
+                images = images,
+                onOpenImage = onOpenImage,
+            )
+        }
+        if (files.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            FileAttachments(files = files)
         }
     }
-    Text(
-        text = memoMetaLine(memo),
-        style = MiuixTheme.textStyles.footnote1,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-    )
-    val updated = remember(memo.updateTimeEpochMs) {
-        formatMemoDate(memo.updateTimeEpochMs)
-    }
-    if (updated.isNotBlank()) {
+    if (memo.updateTimeEpochMs > 0L && memo.updateTimeEpochMs != memo.createTimeEpochMs) {
+        val updated = remember(memo.updateTimeEpochMs) {
+            formatMemoDate(memo.updateTimeEpochMs)
+        }
         Text(
             text = stringResource(R.string.detail_updated_at, updated),
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 16.dp),
         )
     }
 }

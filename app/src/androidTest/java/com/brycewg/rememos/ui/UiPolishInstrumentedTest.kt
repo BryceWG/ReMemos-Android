@@ -1,12 +1,15 @@
 package com.brycewg.rememos.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +21,10 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
@@ -29,6 +36,9 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.foundation.text.input.TextFieldState
+import com.brycewg.rememos.ui.editor.EditorInputCard
+import com.brycewg.rememos.ui.editor.EditorToolbarRow
 import com.brycewg.rememos.ui.shell.NavigationBarScrollTracker
 import com.brycewg.rememos.ui.shell.ShellDrawerLayer
 import com.brycewg.rememos.ui.theme.ReMemosTheme
@@ -41,6 +51,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -173,4 +185,99 @@ class UiPolishInstrumentedTest {
         assertFalse(underneathClicked)
         assertEquals(1, closeCalls.intValue)
     }
+
+    @Test
+    fun editorInputStartsWithShortTextAtTop() {
+        val state = TextFieldState("短正文")
+        var layout: TextLayoutResult? = null
+        compose.setContent {
+            ReMemosTheme(
+                preferences = ThemePreferences(),
+                typographyPreferences = TypographyPreferences(editorFontSize = 16),
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    EditorInputCard(
+                        state = state,
+                        placeholder = "占位文字",
+                        enabled = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(420.dp)
+                            .testTag("editor-input-card"),
+                        onTextLayout = { layout = it },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val result = layout ?: error("missing text layout result")
+        val lineTop = result.getLineTop(0)
+        val lineBottom = result.getLineBottom(0)
+        val cardHeight = compose.onNodeWithTag("editor-input-card").fetchSemanticsNode().size.height
+        assertEquals(1, result.lineCount)
+        assertTrue("first line top $lineTop should be near 0", lineTop >= 0f && lineTop < 2f)
+        assertTrue(
+            "short text should sit at the top, not vertically centered: card=$cardHeight lineBottom=$lineBottom",
+            lineBottom < cardHeight / 3f,
+        )
+    }
+
+    @Test
+    fun editorToolbarFitsEightButtonsAtLargeFont() {
+        compose.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, 1.3f)) {
+                ReMemosTheme(
+                    preferences = ThemePreferences(),
+                    typographyPreferences = TypographyPreferences(uiFontSize = 18),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(360.dp)
+                            .height(120.dp)
+                            .testTag("editor-toolbar-root"),
+                    ) {
+                        EditorToolbarRow(
+                            enabled = true,
+                            aiMenuEntry = DropdownEntry(
+                                items = listOf(DropdownItem(text = "标签建议", onClick = {})),
+                            ),
+                            aiMenuEnabled = true,
+                            visibility = "PRIVATE",
+                            onImage = {},
+                            onFile = {},
+                            onTask = {},
+                            onTag = {},
+                            onBold = {},
+                            onCode = {},
+                            onVisibility = {},
+                            modifier = Modifier.testTag("editor-toolbar"),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val root = compose.onNodeWithTag("editor-toolbar").fetchSemanticsNode()
+        val clickables = mutableListOf<SemanticsNode>()
+        fun collect(node: SemanticsNode) {
+            if (node.config.contains(SemanticsActions.OnClick)) clickables.add(node)
+            node.children.forEach(::collect)
+        }
+        collect(root)
+        assertEquals(8, clickables.size)
+        val minSize = with(compose.density) { 40.dp.toPx() } - 0.5f
+        val sorted = clickables.sortedBy { it.boundsInRoot.left }
+        var previousRight = root.boundsInRoot.left - 1f
+        for (node in sorted) {
+            val bounds = node.boundsInRoot
+            assertTrue("button left ${bounds.left} < root left", bounds.left >= root.boundsInRoot.left - 0.5f)
+            assertTrue("button right ${bounds.right} > root right", bounds.right <= root.boundsInRoot.right + 0.5f)
+            assertTrue("button width ${bounds.width} < 40dp", bounds.width >= minSize)
+            assertTrue("button height ${bounds.height} < 40dp", bounds.height >= minSize)
+            assertTrue("buttons overlap: $previousRight > ${bounds.left}", bounds.left >= previousRight - 0.5f)
+            previousRight = bounds.right
+        }
+    }
+
 }

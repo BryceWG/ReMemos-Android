@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -27,7 +29,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
@@ -44,7 +45,7 @@ fun SettingsSubpageScaffold(
     title: String,
     onBack: () -> Unit,
     snackbarHostState: SnackbarHostState? = null,
-    content: @Composable (PaddingValues) -> Unit,
+    content: @Composable (PaddingValues, NestedScrollConnection) -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     Scaffold(
@@ -69,13 +70,14 @@ fun SettingsSubpageScaffold(
                 },
             )
         },
-    ) { innerPadding -> content(innerPadding) }
+    ) { innerPadding -> content(innerPadding, scrollBehavior.nestedScrollConnection) }
 }
 
 @Composable
 fun SettingsLazyColumn(
     innerPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    scrollConnection: NestedScrollConnection? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -84,7 +86,14 @@ fun SettingsLazyColumn(
         modifier = modifier
             .fillMaxSize()
             .scrollEndHaptic()
-            .overScrollVertical(),
+            .overScrollVertical()
+            .then(
+                if (scrollConnection != null) {
+                    Modifier.nestedScroll(scrollConnection)
+                } else {
+                    Modifier
+                },
+            ),
         overscrollEffect = null,
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding() + 8.dp,
@@ -96,7 +105,12 @@ fun SettingsLazyColumn(
 
 @Composable
 fun SettingsSectionTitle(text: String) {
-    SmallTitle(text = text)
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.footnote1,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 12.dp, bottom = 6.dp),
+    )
 }
 
 @Composable
@@ -116,6 +130,24 @@ fun SettingsCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            content()
+        }
+    }
+}
+
+/** Card for Miuix Preference components: preferences carry their own 16dp inside margin. */
+@Composable
+fun SettingsPreferenceCard(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 12.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             content()
         }
     }
@@ -142,6 +174,7 @@ fun SettingsActionPill(
     }
     Box(
         modifier = modifier
+            .defaultMinSize(minHeight = 40.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .clickable(enabled = enabled, onClick = onClick)

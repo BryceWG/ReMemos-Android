@@ -66,7 +66,9 @@ class CalendarViewModel(
 
     private val _year = MutableStateFlow(savedStateHandle.get<Int>(KEY_YEAR) ?: initialToday.year)
     private val _month = MutableStateFlow(savedStateHandle.get<Int>(KEY_MONTH) ?: initialToday.monthValue)
-    private val _selectedDate = MutableStateFlow(savedStateHandle.get<String>(KEY_DATE).orEmpty())
+    private val _selectedDate = MutableStateFlow(
+        savedStateHandle.get<String>(KEY_DATE) ?: initialToday.toString(),
+    )
 
     private val normalMemos = localStore.observeAllMemos(accountKey)
         .map { list -> list.filterNot { it.state.equals("ARCHIVED", ignoreCase = true) } }

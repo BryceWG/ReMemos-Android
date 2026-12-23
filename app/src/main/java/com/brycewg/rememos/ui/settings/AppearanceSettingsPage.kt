@@ -6,10 +6,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.brycewg.rememos.R
@@ -53,12 +56,12 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.AddCircle
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Remove1
+import top.yukonga.miuix.kmp.icon.symbol.Remove2
 import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
@@ -126,11 +129,11 @@ fun AppearanceSettingsPage(
         title = "外观与字体",
         onBack = onBack,
         snackbarHostState = snackbarHostState,
-    ) { innerPadding ->
-        SettingsLazyColumn(innerPadding) {
+    ) { innerPadding, scrollConnection ->
+        SettingsLazyColumn(innerPadding, scrollConnection = scrollConnection) {
             item(key = "appearance-theme") {
                 SettingsSectionTitle("界面主题")
-                SettingsCard {
+                SettingsPreferenceCard {
                     OverlayDropdownPreference(
                         items = themeModeOptions,
                         selectedIndex = AppThemeMode.entries.indexOf(themePreferences.mode),
@@ -156,7 +159,9 @@ fun AppearanceSettingsPage(
                     val roleEntries = FontRole.entries
                     for (rowStart in roleEntries.indices step 2) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Max),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             for (index in rowStart until minOf(rowStart + 2, roleEntries.size)) {
@@ -169,6 +174,7 @@ fun AppearanceSettingsPage(
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .fillMaxHeight()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (selected) scheme.surfaceContainer else scheme.surface)
                                         .border(
@@ -200,13 +206,20 @@ fun AppearanceSettingsPage(
                                         text = when (item) {
                                             FontRole.UI -> "时间线 · 标签 · 2026"
                                             FontRole.EDITOR -> "此刻的想法 #灵感"
-                                            FontRole.NOTE -> "落霞与孤鹜齐飞，Abc 123"
-                                            FontRole.CODE -> "func main() { return 42 }"
+                                            FontRole.NOTE -> "落霞与孤鹜齐飞"
+                                            FontRole.CODE -> "func main() { 42 }"
                                         },
                                         style = specimenStyle,
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    SettingsHint(item.description)
+                                    Text(
+                                        text = item.description,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = scheme.onSurfaceVariantSummary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
@@ -442,7 +455,8 @@ fun AppearanceSettingsPage(
                                     fontFamily = sampleFamily ?: MiuixTheme.textStyles.body2.fontFamily,
                                 ),
                                 color = MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -605,7 +619,7 @@ private fun FontSizeRow(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             ReMemosIconButton(
-                symbol = MiuixIcons.Symbol.Remove1,
+                symbol = MiuixIcons.Symbol.Remove2,
                 contentDescription = stringResource(R.string.settings_decrease_font, title),
                 enabled = value > min,
                 iconSize = 20.dp,
@@ -617,7 +631,7 @@ private fun FontSizeRow(
                 color = MiuixTheme.colorScheme.onSurface,
             )
             ReMemosIconButton(
-                symbol = MiuixIcons.Symbol.Add,
+                symbol = MiuixIcons.Symbol.AddCircle,
                 contentDescription = stringResource(R.string.settings_increase_font, title),
                 enabled = value < max,
                 iconSize = 20.dp,

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.OutputTransformation
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +31,7 @@ import com.brycewg.rememos.R
 import com.brycewg.rememos.data.repository.LoginFailureKind
 import com.brycewg.rememos.data.repository.LoginResult
 import com.brycewg.rememos.ui.components.ReMemosIconButton
+import com.brycewg.rememos.ui.components.ReMemosTextField
 import com.brycewg.rememos.ui.theme.rememosWarningColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -40,7 +40,6 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Info
@@ -112,7 +111,7 @@ fun LoginPage(
                 .padding(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .padding(horizontal = 12.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Spacer(Modifier.height(20.dp))
@@ -120,41 +119,40 @@ fun LoginPage(
                 text = stringResource(R.string.app_name),
                 style = MiuixTheme.textStyles.title1,
                 color = MiuixTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
             Text(
                 text = stringResource(R.string.login_subtitle),
                 style = MiuixTheme.textStyles.body1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(8.dp))
-            TextField(
+            ReMemosTextField(
                 state = serverState,
+                placeholder = stringResource(R.string.login_server_label),
                 modifier = Modifier.fillMaxWidth(),
-                label = stringResource(R.string.login_server_label),
-                useLabelAsPlaceholder = true,
                 enabled = !isConnecting,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Next,
                 ),
-                lineLimits = TextFieldLineLimits.SingleLine,
             )
             Text(
                 text = stringResource(R.string.login_server_hint),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
-            TextField(
+            ReMemosTextField(
                 state = tokenState,
+                placeholder = stringResource(R.string.login_token_label),
                 modifier = Modifier.fillMaxWidth(),
-                label = stringResource(R.string.login_token_label),
-                useLabelAsPlaceholder = true,
                 enabled = !isConnecting,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done,
                 ),
-                lineLimits = TextFieldLineLimits.SingleLine,
                 outputTransformation = maskedTransformation,
                 trailingIcon = {
                     ReMemosIconButton(
@@ -170,7 +168,9 @@ fun LoginPage(
             if (showCleartextWarning) {
                 val warningColor = rememosWarningColor()
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
@@ -191,6 +191,7 @@ fun LoginPage(
                     text = loginErrorMessage(currentFailure),
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
             Spacer(Modifier.height(2.dp))

@@ -84,6 +84,9 @@ fun GlyphIconButton(
     bold: Boolean = false,
 ) {
     val resolvedTint = if (enabled) tint else tint.copy(alpha = 0.38f)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val glyphSizeDp = if (monospace) 14.dp else 20.dp
+    val glyphSizeSp = with(density) { glyphSizeDp.toSp() }
     TooltipBox(
         text = contentDescription,
         enabled = enabled,
@@ -95,7 +98,9 @@ fun GlyphIconButton(
         ) {
             Text(
                 text = glyph,
-                style = MiuixTheme.textStyles.button.copy(
+                style = androidx.compose.ui.text.TextStyle(
+                    fontSize = glyphSizeSp,
+                    lineHeight = glyphSizeSp,
                     fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
                     fontFamily = if (monospace) FontFamily.Monospace else null,
                 ),
@@ -184,6 +189,7 @@ fun DialogActionRow(
     enabled: Boolean = true,
     primary: Boolean = false,
     destructive: Boolean = false,
+    symbol: VariableSymbol? = null,
 ) {
     val color = when {
         !enabled -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
@@ -191,14 +197,24 @@ fun DialogActionRow(
         primary -> MiuixTheme.colorScheme.primary
         else -> MiuixTheme.colorScheme.onSurface
     }
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
-        contentAlignment = Alignment.CenterStart,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (symbol != null) {
+            Icon(
+                painter = rememberSymbolPainter(symbol),
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         Text(
             text = text,
             style = MiuixTheme.textStyles.button,

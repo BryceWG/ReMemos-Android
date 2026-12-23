@@ -2,9 +2,9 @@ package com.brycewg.rememos.domain.model
 
 /** Functional roles matching desktop `internal/fonts.Role`. */
 enum class FontRole(val storageKey: String, val title: String, val description: String) {
-    UI("ui", "界面 UI", "标签、按钮与日期元信息"),
-    EDITOR("editor", "编辑器", "写作输入框与行内编辑"),
-    NOTE("note", "笔记正文", "卡片、阅读与分享正文"),
+    UI("ui", "界面 UI", "标签、按钮与日期"),
+    EDITOR("editor", "编辑器", "写作输入框"),
+    NOTE("note", "笔记正文", "卡片、阅读与分享"),
     CODE("code", "代码等宽", "行内代码与代码块");
 
     companion object {

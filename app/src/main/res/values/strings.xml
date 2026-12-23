@@ -57,7 +57,7 @@
     <string name="visibility_protected">受保护</string>
     <string name="visibility_public">公开</string>
 
-    <string name="detail_title">笔记详情</string>
+    <string name="detail_title">详情</string>
     <string name="detail_loading">正在加载…</string>
     <string name="detail_deleted_title">笔记已删除</string>
     <string name="detail_deleted_summary">这条笔记已从服务器删除或不存在。</string>
@@ -98,7 +98,7 @@
     <string name="editor_toolbar_visibility">可见性</string>
     <string name="editor_visibility_title">笔记可见性</string>
     <string name="editor_visibility_summary">选择谁可以看到这条笔记</string>
-    <string name="editor_existing_attachments">原有附件</string>
+    <string name="editor_existing_attachments">附件</string>
     <string name="editor_attachment_uploading">上传中 %1$d%%</string>
     <string name="editor_attachment_uploaded">已上传</string>
     <string name="editor_attachment_failed">上传失败</string>
@@ -189,6 +189,7 @@
     <string name="calendar_next_month">下个月</string>
     <string name="calendar_collapse_day">收起当天列表</string>
     <string name="attachments_refresh">刷新附件</string>
+    <string name="attachments_owner_memo">所属笔记</string>
     <string name="attachments_filter_all">全部</string>
     <string name="attachments_filter_images">图片</string>
     <string name="attachments_filter_files">文件</string>

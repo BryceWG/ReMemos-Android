@@ -34,12 +34,14 @@ val ReMemosLightColors: Colors = lightColorScheme(
     background = LightCanvas,
     surface = LightCanvas,
     surfaceContainer = LightCard,
+    onBackgroundVariant = Color(0xFF6B6861),
 )
 
 val ReMemosDarkColors: Colors = darkColorScheme(
     background = DarkCanvas,
     surface = DarkCanvas,
     surfaceContainer = DarkCard,
+    onBackgroundVariant = Color(0xFFA3A099),
 )
 
 data class ThemePreferences(

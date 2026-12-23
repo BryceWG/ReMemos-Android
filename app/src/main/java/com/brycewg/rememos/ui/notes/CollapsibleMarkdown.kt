@@ -43,8 +43,15 @@ fun CollapsibleMarkdown(
     modifier: Modifier = Modifier,
     tasksEnabled: Boolean = true,
     maxCollapsedHeight: Dp? = null,
+    onOverflowChanged: (Boolean) -> Unit = {},
 ) {
     val typography = com.brycewg.rememos.ui.theme.LocalReMemosTypography.current
+    val latestOverflowCallback = androidx.compose.runtime.rememberUpdatedState(onOverflowChanged)
+    val overflowReporter = androidx.compose.runtime.remember {
+        object {
+            var last: Boolean? = null
+        }
+    }
     val effectiveCollapseHeight = maxCollapsedHeight
         ?: typography.collapseHeightDp.coerceAtLeast(0).dp
     val density = LocalDensity.current
@@ -71,6 +78,10 @@ fun CollapsibleMarkdown(
         }
         val contentHeight = contentPlaceables.maxOfOrNull { it.height } ?: 0
         val overflow = shouldCollapseContent(contentHeight, thresholdPx)
+        if (overflowReporter.last != overflow) {
+            overflowReporter.last = overflow
+            latestOverflowCallback.value(overflow)
+        }
         if (!overflow) {
             return@SubcomposeLayout layout(width, contentHeight) {
                 contentPlaceables.forEach { it.placeRelative(0, 0) }
