@@ -304,60 +304,37 @@ fun AppShell(
                     .fillMaxWidth(0.9f),
                 visible = navVisible && !notesUiState.batchMode,
             )
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val drawerWidth = minOf(360.dp, maxWidth * 0.86f)
-                AnimatedVisibility(
-                    visible = drawerOpen,
-                    enter = fadeIn(animationSpec = tween(260)),
-                    exit = fadeOut(animationSpec = tween(260)),
+            ShellDrawerLayer(
+                visible = drawerOpen,
+                onDismiss = { drawerOpen = false },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                NotesDrawer(
+                    accountUsername = account.displayName.ifBlank { account.username },
+                    uiState = notesUiState,
+                    dateCounts = dateCounts,
+                    collapsedTags = collapsedTags,
+                    lastSyncedText = lastSyncedText,
+                    onClose = { drawerOpen = false },
+                    onRefresh = notesViewModel::refresh,
+                    onSelectView = {
+                        notesViewModel.selectView(it)
+                        drawerOpen = false
+                    },
+                    onToggleTag = {
+                        notesViewModel.toggleTag(it)
+                        drawerOpen = false
+                    },
+                    onToggleTagExpanded = notesViewModel::toggleTagExpanded,
+                    onExpandAllTags = notesViewModel::expandAllTags,
+                    onCollapseAllTags = notesViewModel::collapseAllTags,
+                    onToggleDate = {
+                        notesViewModel.toggleDate(it)
+                        drawerOpen = false
+                    },
+                    onTagMore = { drawerTagActionTarget = it },
                     modifier = Modifier.fillMaxSize(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.36f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { drawerOpen = false },
-                            ),
-                    )
-                }
-                AnimatedVisibility(
-                    visible = drawerOpen,
-                    enter = slideInHorizontally(animationSpec = tween(260)) { -it },
-                    exit = slideOutHorizontally(animationSpec = tween(260)) { -it },
-                    modifier = Modifier.align(Alignment.CenterStart),
-                ) {
-                    NotesDrawer(
-                        accountUsername = account.displayName.ifBlank { account.username },
-                        uiState = notesUiState,
-                        dateCounts = dateCounts,
-                        collapsedTags = collapsedTags,
-                        lastSyncedText = lastSyncedText,
-                        onClose = { drawerOpen = false },
-                        onRefresh = notesViewModel::refresh,
-                        onSelectView = {
-                            notesViewModel.selectView(it)
-                            drawerOpen = false
-                        },
-                        onToggleTag = {
-                            notesViewModel.toggleTag(it)
-                            drawerOpen = false
-                        },
-                        onToggleTagExpanded = notesViewModel::toggleTagExpanded,
-                        onExpandAllTags = notesViewModel::expandAllTags,
-                        onCollapseAllTags = notesViewModel::collapseAllTags,
-                        onToggleDate = {
-                            notesViewModel.toggleDate(it)
-                            drawerOpen = false
-                        },
-                        onTagMore = { drawerTagActionTarget = it },
-                        modifier = Modifier
-                            .width(drawerWidth)
-                            .fillMaxHeight(),
-                    )
-                }
+                )
             }
         }
     }

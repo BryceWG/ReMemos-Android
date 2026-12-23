@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.brycewg.rememos.BuildConfig
 import com.brycewg.rememos.R
 import com.brycewg.rememos.data.ai.sanitizeError
 import com.brycewg.rememos.domain.model.AI_PROVIDER_PRESETS
@@ -135,11 +136,12 @@ fun AiSettingsPage(
         val window = (view.context as? Activity)?.window
         val hadSecure = window?.attributes?.flags
             ?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
-        if (window != null && !hadSecure) {
+        val applySecureFlag = !BuildConfig.DEBUG
+        if (window != null && !hadSecure && applySecureFlag) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         onDispose {
-            if (window != null && !hadSecure) {
+            if (window != null && !hadSecure && applySecureFlag) {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
         }

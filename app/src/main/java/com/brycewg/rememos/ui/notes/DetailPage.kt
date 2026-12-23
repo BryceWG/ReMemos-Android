@@ -46,6 +46,7 @@ import com.brycewg.rememos.domain.model.formatMemoDate
 import com.brycewg.rememos.ui.components.DropdownItemIcon
 import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.markdown.MarkdownContent
+import com.brycewg.rememos.ui.theme.noteContentTextStyle
 import com.brycewg.rememos.ui.share.ShareCardDialog
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -396,7 +397,7 @@ private fun DetailContent(
         if (memo.content.isBlank()) {
             Text(
                 text = stringResource(R.string.notes_empty_content),
-                style = MiuixTheme.textStyles.body1,
+                style = noteContentTextStyle(MiuixTheme.textStyles.body1),
                 color = MiuixTheme.colorScheme.onSurface,
             )
         } else {

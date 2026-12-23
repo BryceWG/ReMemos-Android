@@ -1,5 +1,6 @@
 package com.brycewg.rememos.ui.markdown
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -61,6 +66,7 @@ import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.getTextInNode
 import top.yukonga.miuix.kmp.basic.Text
 import com.brycewg.rememos.ui.theme.LocalReMemosTypography
+import com.brycewg.rememos.ui.theme.noteContentTextStyle
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 const val INLINE_IMAGE_MAX_HEIGHT_DP = 480
@@ -155,7 +161,7 @@ fun MarkdownContent(
     if (state !is State.Success) {
         Text(
             text = content,
-            style = MiuixTheme.textStyles.body2,
+            style = noteContentTextStyle(MiuixTheme.textStyles.body2),
             color = MiuixTheme.colorScheme.onSurface,
             modifier = modifier,
         )
@@ -361,12 +367,23 @@ private fun MarkdownTaskCheckbox(
                 contentAlignment = Alignment.Center,
             ) {
                 if (checked) {
-                    Text(
-                        text = "✓",
-                        color = scheme.onPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Canvas(modifier = Modifier.size(13.dp)) {
+                        val stroke = 2.dp.toPx()
+                        val path = Path().apply {
+                            moveTo(size.width * 0.12f, size.height * 0.52f)
+                            lineTo(size.width * 0.42f, size.height * 0.80f)
+                            lineTo(size.width * 0.90f, size.height * 0.20f)
+                        }
+                        drawPath(
+                            path = path,
+                            color = scheme.onPrimary,
+                            style = Stroke(
+                                width = stroke,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        )
+                    }
                 }
             }
         }

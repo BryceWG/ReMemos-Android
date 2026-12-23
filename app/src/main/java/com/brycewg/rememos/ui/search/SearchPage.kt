@@ -36,6 +36,7 @@ import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.notes.memoMetaLine
+import com.brycewg.rememos.ui.theme.noteContentTextStyle
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import com.brycewg.rememos.data.local.MemoLocalStore
 import top.yukonga.miuix.kmp.basic.Card
@@ -261,7 +262,7 @@ fun SearchPage(
                                 }
                                 Text(
                                     text = memo.content.ifBlank { "（空白笔记）" },
-                                    style = MiuixTheme.textStyles.body2,
+                                    style = noteContentTextStyle(MiuixTheme.textStyles.body2),
                                     color = MiuixTheme.colorScheme.onSurface,
                                     maxLines = 4,
                                     overflow = TextOverflow.Ellipsis,

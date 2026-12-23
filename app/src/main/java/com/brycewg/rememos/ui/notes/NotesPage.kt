@@ -79,6 +79,7 @@ import com.brycewg.rememos.ui.components.LabeledIconAction
 import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.components.RememosCheckboxRow
 import com.brycewg.rememos.ui.services.LocalReMemosServices
+import com.brycewg.rememos.ui.theme.noteContentTextStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -378,6 +379,7 @@ fun NotesPage(
                 onRefresh = viewModel::refresh,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+                refreshTextStyle = MiuixTheme.textStyles.footnote1,
             ) {
                 LazyColumn(
                     state = listState,
@@ -1285,7 +1287,7 @@ fun MemoCard(
         if (memo.content.isBlank()) {
             Text(
                 text = stringResource(R.string.notes_empty_content),
-                style = MiuixTheme.textStyles.body2,
+                style = noteContentTextStyle(MiuixTheme.textStyles.body2),
                 color = MiuixTheme.colorScheme.onSurfaceSecondary,
                 maxLines = 6,
                 overflow = TextOverflow.Ellipsis,

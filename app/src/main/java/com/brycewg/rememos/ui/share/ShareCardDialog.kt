@@ -68,7 +68,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Checkbox
-import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -333,17 +332,56 @@ fun ShareCardDialog(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val themeIds = SHARE_THEMES.map { it.id }
-            TabRow(
-                tabs = SHARE_THEMES.map { it.name },
-                selectedTabIndex = themeIds.indexOf(theme.id).coerceAtLeast(0),
-                onTabSelected = { index ->
-                    if (!exportBusy) themeId = themeIds[index]
-                },
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                minWidth = 72.dp,
-                maxWidth = 160.dp,
-            )
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (preset in SHARE_THEMES) {
+                    val selected = preset.id == theme.id
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (selected) {
+                                    MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                } else {
+                                    MiuixTheme.colorScheme.surfaceContainer
+                                },
+                            )
+                            .border(
+                                1.dp,
+                                if (selected) {
+                                    MiuixTheme.colorScheme.primary
+                                } else {
+                                    MiuixTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                },
+                                RoundedCornerShape(8.dp),
+                            )
+                            .clickable(enabled = !exportBusy) { themeId = preset.id }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(preset.swatch)
+                                .border(1.dp, MiuixTheme.colorScheme.outline, RoundedCornerShape(999.dp)),
+                        )
+                        Text(
+                            text = preset.name,
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = if (selected) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                }
+            }
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
