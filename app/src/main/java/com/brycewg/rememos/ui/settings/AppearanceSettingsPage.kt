@@ -6,11 +6,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.brycewg.rememos.R
@@ -42,12 +46,24 @@ import com.brycewg.rememos.domain.model.FontRole
 import com.brycewg.rememos.domain.model.curatedFontKey
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.ui.markdown.MarkdownContent
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import com.brycewg.rememos.ui.theme.ThemePreferences
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AddCircle
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Import
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Remove2
+import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -113,11 +129,11 @@ fun AppearanceSettingsPage(
         title = "外观与字体",
         onBack = onBack,
         snackbarHostState = snackbarHostState,
-    ) { innerPadding ->
-        SettingsLazyColumn(innerPadding) {
+    ) { innerPadding, scrollConnection ->
+        SettingsLazyColumn(innerPadding, scrollConnection = scrollConnection) {
             item(key = "appearance-theme") {
                 SettingsSectionTitle("界面主题")
-                SettingsCard {
+                SettingsPreferenceCard {
                     OverlayDropdownPreference(
                         items = themeModeOptions,
                         selectedIndex = AppThemeMode.entries.indexOf(themePreferences.mode),
@@ -143,7 +159,9 @@ fun AppearanceSettingsPage(
                     val roleEntries = FontRole.entries
                     for (rowStart in roleEntries.indices step 2) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Max),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             for (index in rowStart until minOf(rowStart + 2, roleEntries.size)) {
@@ -156,6 +174,7 @@ fun AppearanceSettingsPage(
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .fillMaxHeight()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (selected) scheme.surfaceContainer else scheme.surface)
                                         .border(
@@ -187,13 +206,20 @@ fun AppearanceSettingsPage(
                                         text = when (item) {
                                             FontRole.UI -> "时间线 · 标签 · 2026"
                                             FontRole.EDITOR -> "此刻的想法 #灵感"
-                                            FontRole.NOTE -> "落霞与孤鹜齐飞，Abc 123"
-                                            FontRole.CODE -> "func main() { return 42 }"
+                                            FontRole.NOTE -> "落霞与孤鹜齐飞"
+                                            FontRole.CODE -> "func main() { 42 }"
                                         },
                                         style = specimenStyle,
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    SettingsHint(item.description)
+                                    Text(
+                                        text = item.description,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = scheme.onSurfaceVariantSummary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
@@ -216,30 +242,44 @@ fun AppearanceSettingsPage(
                                 scope.launch { services.appPreferences.setFontFamily(role, "") }
                             },
                         )
-                        TextButton(
-                            text = if (importing) "导入中..." else "导入本地字体",
-                            enabled = !importing,
-                            onClick = {
-                                importLauncher.launch(
-                                    arrayOf(
-                                        "font/ttf",
-                                        "font/otf",
-                                        "font/ttc",
-                                        "application/x-font-ttf",
-                                        "application/octet-stream",
-                                    ),
-                                )
-                            },
-                        )
-                        TextButton(
-                            text = "全部恢复默认",
-                            onClick = {
-                                scope.launch {
-                                    services.appPreferences.resetFontFamilies()
-                                    snackbarHostState.showSnackbar("已恢复全部角色为系统默认字体")
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (importing) {
+                                IconButton(onClick = {}, enabled = false) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp))
                                 }
-                            },
-                        )
+                            } else {
+                                ReMemosIconButton(
+                                    symbol = MiuixIcons.Symbol.Import,
+                                    contentDescription = stringResource(R.string.settings_import_font),
+                                    enabled = !importing,
+                                    onClick = {
+                                        importLauncher.launch(
+                                            arrayOf(
+                                                "font/ttf",
+                                                "font/otf",
+                                                "font/ttc",
+                                                "application/x-font-ttf",
+                                                "application/octet-stream",
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.Reset,
+                                contentDescription = stringResource(R.string.settings_reset_fonts),
+                                onClick = {
+                                    scope.launch {
+                                        services.appPreferences.resetFontFamilies()
+                                        snackbarHostState.showSnackbar("已恢复全部角色为系统默认字体")
+                                    }
+                                },
+                            )
+                        }
                     }
                     val allChoices = installed
                     if (allChoices.isEmpty()) {
@@ -278,10 +318,11 @@ fun AppearanceSettingsPage(
                                         SettingsHint(if (font.spec != null) font.spec.category else "本地导入")
                                     }
                                     if (selected) {
-                                        Text(
-                                            text = "使用中",
-                                            style = MiuixTheme.textStyles.footnote1,
-                                            color = MiuixTheme.colorScheme.primary,
+                                        Icon(
+                                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                                            contentDescription = stringResource(R.string.settings_font_in_use),
+                                            tint = MiuixTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }
@@ -328,8 +369,15 @@ fun AppearanceSettingsPage(
                                 }
                                 if (isInstalled) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        TextButton(
-                                            text = if (applied) "当前使用中" else "应用到${role.title}",
+                                        ReMemosIconButton(
+                                            symbol = MiuixIcons.Symbol.Ok,
+                                            contentDescription = if (applied) {
+                                                stringResource(R.string.settings_font_in_use)
+                                            } else {
+                                                stringResource(R.string.settings_apply_font, role.title)
+                                            },
+                                            enabled = !applied,
+                                            tint = MiuixTheme.colorScheme.primary,
                                             onClick = {
                                                 scope.launch {
                                                     services.appPreferences.setFontFamily(
@@ -339,8 +387,10 @@ fun AppearanceSettingsPage(
                                                 }
                                             },
                                         )
-                                        TextButton(
-                                            text = "移除",
+                                        ReMemosIconButton(
+                                            symbol = MiuixIcons.Symbol.Delete,
+                                            contentDescription = stringResource(R.string.settings_remove_font),
+                                            tint = MiuixTheme.colorScheme.error,
                                             onClick = {
                                                 scope.launch {
                                                     val key = curatedFontKey(spec)
@@ -362,10 +412,16 @@ fun AppearanceSettingsPage(
                                             },
                                         )
                                     }
+                                } else if (downloadingId == spec.id) {
+                                    IconButton(onClick = {}, enabled = false) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                                    }
                                 } else {
-                                    TextButton(
-                                        text = if (downloadingId == spec.id) "下载中..." else "下载并应用",
+                                    ReMemosIconButton(
+                                        symbol = MiuixIcons.Symbol.Download,
+                                        contentDescription = stringResource(R.string.settings_download_font),
                                         enabled = downloadingId == null,
+                                        tint = MiuixTheme.colorScheme.primary,
                                         onClick = {
                                             downloadingId = spec.id
                                             scope.launch {
@@ -399,7 +455,8 @@ fun AppearanceSettingsPage(
                                     fontFamily = sampleFamily ?: MiuixTheme.textStyles.body2.fontFamily,
                                 ),
                                 color = MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -422,8 +479,9 @@ fun AppearanceSettingsPage(
                             )
                             SettingsHint("界面、编辑器与笔记正文字号相互独立，调整后立即全局生效。")
                         }
-                        TextButton(
-                            text = "恢复默认",
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Reset,
+                            contentDescription = stringResource(R.string.settings_reset_font_size),
                             onClick = {
                                 scope.launch {
                                     services.appPreferences.setTypography(
@@ -560,9 +618,11 @@ private fun FontSizeRow(
             SettingsHint(description)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
-                text = "A-",
+            ReMemosIconButton(
+                symbol = MiuixIcons.Symbol.Remove2,
+                contentDescription = stringResource(R.string.settings_decrease_font, title),
                 enabled = value > min,
+                iconSize = 20.dp,
                 onClick = { if (value > min) onChange(value - 1) },
             )
             Text(
@@ -570,9 +630,11 @@ private fun FontSizeRow(
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurface,
             )
-            TextButton(
-                text = "A+",
+            ReMemosIconButton(
+                symbol = MiuixIcons.Symbol.AddCircle,
+                contentDescription = stringResource(R.string.settings_increase_font, title),
                 enabled = value < max,
+                iconSize = 20.dp,
                 onClick = { if (value < max) onChange(value + 1) },
             )
         }

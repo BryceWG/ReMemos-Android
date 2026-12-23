@@ -1,13 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Desktop appicon.png (1024px) mapped onto the visible 72dp of the adaptive icon. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M34,28h40a8,8 0,0 1,8 8v36a8,8 0,0 1,-8 8h-40a8,8 0,0 1,-8 -8v-36a8,8 0,0 1,8 -8z" />
+        android:fillColor="#F6F3EC"
+        android:pathData="M35.5,32h31.7a3.5,3.5 0,0 1,3.5 3.5v31.7a3.5,3.5 0,0 1,-3.5 3.5h-31.7a3.5,3.5 0,0 1,-3.5 -3.5v-31.7a3.5,3.5 0,0 1,3.5 -3.5z" />
     <path
-        android:fillColor="#3482FF"
-        android:pathData="M39,43h30v4h-30zM39,53h30v4h-30zM39,63h18v4h-18z" />
+        android:fillColor="#26000000"
+        android:pathData="M40.2,36.7h32.9a3.5,3.5 0,0 1,3.5 3.5v33.3a3.5,3.5 0,0 1,-3.5 3.5h-32.9a3.5,3.5 0,0 1,-3.5 -3.5v-33.3a3.5,3.5 0,0 1,3.5 -3.5z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40.8,37.3h31.7a3.5,3.5 0,0 1,3.5 3.5v31.7a3.5,3.5 0,0 1,-3.5 3.5h-31.7a3.5,3.5 0,0 1,-3.5 -3.5v-31.7a3.5,3.5 0,0 1,3.5 -3.5z" />
+    <path
+        android:fillColor="#7388A5"
+        android:pathData="M43.5,43.5m-2.4,0a2.4,2.4 0,1 1,4.8 0a2.4,2.4 0,1 1,-4.8 0z" />
+    <path
+        android:pathData="M44,52.6h25.4M44,59.1h25.4M44,65.6h18.6"
+        android:strokeWidth="1.5"
+        android:strokeColor="#353531"
+        android:strokeLineCap="round" />
 </vector>

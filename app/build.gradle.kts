@@ -21,8 +21,8 @@ android {
         applicationId = "com.brycewg.rememos"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 7
-        versionName = "0.6.1"
+        versionCode = 9
+        versionName = "0.7.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -34,7 +34,12 @@ android {
                 "proguard-rules.pro",
             )
         }
+        create("uitest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".uitest"
+        }
     }
+    testBuildType = "uitest"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -101,4 +106,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core.ktx)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    add("uitestImplementation", libs.androidx.compose.ui.test.manifest)
 }

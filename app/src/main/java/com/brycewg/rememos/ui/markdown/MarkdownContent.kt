@@ -1,5 +1,8 @@
 package com.brycewg.rememos.ui.markdown
 
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -7,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -23,7 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -37,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImagePainter
@@ -61,6 +67,7 @@ import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.getTextInNode
 import top.yukonga.miuix.kmp.basic.Text
 import com.brycewg.rememos.ui.theme.LocalReMemosTypography
+import com.brycewg.rememos.ui.theme.noteContentTextStyle
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 const val INLINE_IMAGE_MAX_HEIGHT_DP = 480
@@ -155,7 +162,7 @@ fun MarkdownContent(
     if (state !is State.Success) {
         Text(
             text = content,
-            style = MiuixTheme.textStyles.body2,
+            style = noteContentTextStyle(MiuixTheme.textStyles.body2),
             color = MiuixTheme.colorScheme.onSurface,
             modifier = modifier,
         )
@@ -164,11 +171,10 @@ fun MarkdownContent(
 
     val typography = LocalReMemosTypography.current
     val scheme = MiuixTheme.colorScheme
-    val cardColor = scheme.surfaceContainer
-    val codeBackground = scheme.onSurface.copy(alpha = 0.06f).compositeOver(cardColor)
-    val inlineCodeBackground = scheme.onSurface.copy(alpha = 0.10f).compositeOver(cardColor)
-    val tableBackground = scheme.onSurface.copy(alpha = 0.04f).compositeOver(cardColor)
-    val dividerColor = scheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+    val codeBackground = scheme.surface
+    val inlineCodeBackground = scheme.secondaryContainer
+    val tableBackground = scheme.surface
+    val dividerColor = scheme.dividerLine
     val noteSize = typography.noteFontSize.coerceIn(12, 22)
     val noteLineHeight = (noteSize * 1.6f).coerceAtLeast(18f)
     val noteFont = typography.noteFontFamily
@@ -178,6 +184,11 @@ fun MarkdownContent(
         fontSize = noteSize.sp,
         lineHeight = noteLineHeight.sp,
         fontFamily = noteFont ?: MiuixTheme.textStyles.body2.fontFamily,
+        // Keep the full line box so list markers and checkboxes share the first line's height.
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None,
+        ),
     )
     val codeStyle = bodyStyle.copy(
         fontFamily = codeFont,
@@ -199,18 +210,18 @@ fun MarkdownContent(
     val markdownTypography = remember(bodyStyle, codeStyle, scheme, noteSize, noteLineHeight) {
         DefaultMarkdownTypography(
             h1 = bodyStyle.copy(
-                fontSize = (noteSize + 9).sp,
-                lineHeight = (noteLineHeight + 8f).sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = (noteSize + 5).sp,
+                lineHeight = (noteLineHeight + 7f).sp,
+                fontWeight = FontWeight.SemiBold,
             ),
             h2 = bodyStyle.copy(
-                fontSize = (noteSize + 6).sp,
+                fontSize = (noteSize + 3).sp,
                 lineHeight = (noteLineHeight + 5f).sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
             ),
             h3 = bodyStyle.copy(
-                fontSize = (noteSize + 3).sp,
-                lineHeight = (noteLineHeight + 2f).sp,
+                fontSize = (noteSize + 2).sp,
+                lineHeight = (noteLineHeight + 3f).sp,
                 fontWeight = FontWeight.SemiBold,
             ),
             h4 = bodyStyle.copy(
@@ -231,7 +242,7 @@ fun MarkdownContent(
             text = bodyStyle,
             code = codeStyle,
             inlineCode = codeStyle.copy(background = inlineCodeBackground),
-            quote = bodyStyle.copy(color = scheme.onSurfaceSecondary),
+            quote = bodyStyle.copy(color = scheme.onSurfaceVariantSummary),
             paragraph = bodyStyle,
             ordered = bodyStyle,
             bullet = bodyStyle,
@@ -261,7 +272,8 @@ fun MarkdownContent(
             }
         }
     }
-    val components = remember(dividerColor, arrowColors, tasksEnabled) {
+    val taskLineHeight = with(LocalDensity.current) { noteLineHeight.sp.toDp() }
+    val components = remember(dividerColor, arrowColors, tasksEnabled, taskLineHeight) {
         markdownComponents(
             horizontalRule = {
                 Box(
@@ -279,6 +291,7 @@ fun MarkdownContent(
                     checked = checked,
                     enabled = tasksEnabled,
                     accentColor = arrowColors,
+                    lineHeight = taskLineHeight,
                 ) { next ->
                     onTaskClick(line, next)
                 }
@@ -287,7 +300,7 @@ fun MarkdownContent(
     }
     val uriHandler = LocalUriHandler.current
     val safeUriHandler = remember(uriHandler) { FilteringUriHandler(uriHandler) }
-    val padding = markdownPadding(block = 2.dp, list = 4.dp)
+    val padding = markdownPadding(block = 4.dp, list = 2.dp, listItemTop = 1.dp, listItemBottom = 1.dp)
     val dimens = markdownDimens(dividerThickness = 1.dp)
 
     CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
@@ -327,19 +340,19 @@ private fun MarkdownTaskCheckbox(
     checked: Boolean,
     enabled: Boolean,
     accentColor: Color,
+    lineHeight: Dp,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
-    // The 40dp touch target overflows a compact 24dp row without increasing line height.
+    // One text line tall and flush left, so the box lines up with the task text. The box itself is
+    // toggleable and Compose extends its touch target to the 48dp minimum.
     Box(
-        modifier = Modifier
-            .size(width = 28.dp, height = 24.dp)
-            .wrapContentSize(Alignment.Center, unbounded = true),
-        contentAlignment = Alignment.Center,
+        modifier = Modifier.width(28.dp).height(lineHeight),
+        contentAlignment = Alignment.CenterStart,
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(18.dp)
                 .toggleable(
                     value = checked,
                     enabled = enabled,
@@ -350,23 +363,34 @@ private fun MarkdownTaskCheckbox(
         ) {
             Box(
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(18.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (checked) accentColor else Color.Transparent)
                     .border(
                         1.5.dp,
-                        if (checked) accentColor else scheme.onSurfaceVariantSummary,
+                        if (checked) accentColor else scheme.onSurfaceVariantActions,
                         RoundedCornerShape(4.dp),
                     ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (checked) {
-                    Text(
-                        text = "✓",
-                        color = scheme.onPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Canvas(modifier = Modifier.size(12.dp)) {
+                        val stroke = 2.dp.toPx()
+                        val path = Path().apply {
+                            moveTo(size.width * 0.12f, size.height * 0.52f)
+                            lineTo(size.width * 0.42f, size.height * 0.80f)
+                            lineTo(size.width * 0.90f, size.height * 0.20f)
+                        }
+                        drawPath(
+                            path = path,
+                            color = scheme.onPrimary,
+                            style = Stroke(
+                                width = stroke,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        )
+                    }
                 }
             }
         }

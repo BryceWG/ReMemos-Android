@@ -16,22 +16,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,16 +50,24 @@ import com.brycewg.rememos.ui.notes.ImageLightbox
 import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
 import com.brycewg.rememos.ui.notes.formatFileSize
 import com.brycewg.rememos.ui.notes.toMemoAttachmentUiModel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import com.brycewg.rememos.ui.components.ReMemosIconButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Notes
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -70,6 +78,7 @@ fun AttachmentsPage(
     clientProvider: () -> MemosApiClient?,
     onOpenDetail: (String) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
+    onAtListTop: () -> Unit = {},
 ) {
     val viewModel: AttachmentsViewModel = viewModel(
         key = "attachments-${account.accountKey()}",
@@ -78,8 +87,16 @@ fun AttachmentsPage(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }
+            .distinctUntilChanged()
+            .collect { atTop -> if (atTop) onAtListTop() }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     var lightboxIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var filterTab by rememberSaveable { mutableIntStateOf(0) }
     val baseUrl = remember(account.serverUrl) { account.serverUrl }
     val uiItems = remember(state.items, baseUrl) {
         state.items.map { it.toMemoAttachmentUiModel(baseUrl) }
@@ -121,14 +138,20 @@ fun AttachmentsPage(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MiuixTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(state = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                state = snackbarHostState,
+                modifier = Modifier.padding(bottom = contentPadding.calculateBottomPadding()),
+            )
+        },
         topBar = {
             TopAppBar(
                 title = stringResource(R.string.attachments_title),
                 expandable = false,
                 actions = {
-                    TextButton(
-                        text = "刷新",
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.Refresh,
+                        contentDescription = stringResource(R.string.attachments_refresh),
                         onClick = viewModel::refresh,
                         enabled = !state.isLoading,
                     )
@@ -141,6 +164,7 @@ fun AttachmentsPage(
             onRefresh = viewModel::refresh,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+            refreshTextStyle = MiuixTheme.textStyles.footnote1,
         ) {
             LazyColumn(
                 state = listState,
@@ -153,6 +177,21 @@ fun AttachmentsPage(
                         contentPadding.calculateBottomPadding() + 24.dp,
                 ),
             ) {
+                item(key = "attachments-filter-tabs") {
+                    val filterTabs = listOf(
+                        stringResource(R.string.attachments_filter_all),
+                        stringResource(R.string.attachments_filter_images),
+                        stringResource(R.string.attachments_filter_files),
+                    )
+                    TabRowWithContour(
+                        tabs = filterTabs,
+                        selectedTabIndex = filterTab,
+                        onTabSelected = { filterTab = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
                 if (state.items.isEmpty() && state.isLoading) {
                     item(key = "attachments-loading") {
                         Column(
@@ -175,7 +214,7 @@ fun AttachmentsPage(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 96.dp, start = 24.dp, end = 24.dp),
+                                .padding(top = 96.dp, start = 28.dp, end = 28.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -188,14 +227,14 @@ fun AttachmentsPage(
                         }
                     }
                 } else {
-                    if (images.isNotEmpty()) {
+                    if (images.isNotEmpty() && filterTab != 2) {
                         item(key = "attachments-images-title") {
                             Text(
                                 text = "图片 · ${images.size}",
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(start = 28.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                             )
                         }
                         imageRows.forEachIndexed { rowIndex, rowItems ->
@@ -227,14 +266,14 @@ fun AttachmentsPage(
                             }
                         }
                     }
-                    if (files.isNotEmpty()) {
+                    if (files.isNotEmpty() && filterTab != 1) {
                         item(key = "attachments-files-title") {
                             Text(
                                 text = "其他文件 · ${files.size}",
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(start = 28.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                             )
                         }
                         files.forEach { file ->
@@ -244,7 +283,7 @@ fun AttachmentsPage(
                                         .fillMaxWidth()
                                         .padding(horizontal = 12.dp)
                                         .padding(bottom = 8.dp),
-                                    insideMargin = PaddingValues(12.dp),
+                                    insideMargin = PaddingValues(16.dp),
                                     showIndication = true,
                                     onClick = { openOwner(file) },
                                 ) {
@@ -264,7 +303,7 @@ fun AttachmentsPage(
                                             val sizeLabel = formatFileSize(file.sizeBytes)
                                             if (sizeLabel.isNotEmpty() || file.type.isNotBlank()) {
                                                 Text(
-                                                    text = listOf(sizeLabel, file.type)
+                                                    text = listOf(sizeLabel, attachmentTypeLabel(file.filename, file.type))
                                                         .filter { it.isNotBlank() }
                                                         .joinToString(" · "),
                                                     style = MiuixTheme.textStyles.footnote1,
@@ -272,11 +311,20 @@ fun AttachmentsPage(
                                                 )
                                             }
                                         }
-                                        Text(
-                                            text = "所属笔记",
-                                            style = MiuixTheme.textStyles.footnote1,
-                                            color = MiuixTheme.colorScheme.primary,
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(MiuixTheme.colorScheme.tertiaryContainer),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Notes),
+                                                contentDescription = stringResource(R.string.attachments_owner_memo),
+                                                tint = MiuixTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -326,7 +374,7 @@ private fun AttachmentGridTile(
             .background(MiuixTheme.colorScheme.surfaceContainer)
             .border(
                 1.dp,
-                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.15f),
+                MiuixTheme.colorScheme.dividerLine,
                 RoundedCornerShape(10.dp),
             )
             .clickable(onClick = onClick),
@@ -337,17 +385,44 @@ private fun AttachmentGridTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        Text(
-            text = "所属笔记",
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurface,
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(4.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(MiuixTheme.colorScheme.surface.copy(alpha = 0.82f))
-                .clickable(onClick = onOpenMemo)
-                .padding(horizontal = 6.dp, vertical = 3.dp),
-        )
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onOpenMemo),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.surface.copy(alpha = 0.82f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Notes),
+                    contentDescription = stringResource(R.string.attachments_owner_memo),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
     }
+}
+
+/** Friendly attachment type: application/pdf becomes PDF, other types use the uppercase extension. */
+fun attachmentTypeLabel(filename: String, mimeType: String): String {
+    val dot = filename.lastIndexOf('.')
+    if (dot in 1 until filename.lastIndex) {
+        val extension = filename.substring(dot + 1).trim()
+        if (extension.isNotEmpty()) return extension.uppercase()
+    }
+    val normalized = mimeType.trim().lowercase()
+    if (normalized == "application/pdf") return "PDF"
+    if (normalized.isNotEmpty()) {
+        return normalized.substringAfterLast('/').substringAfterLast('+').uppercase()
+    }
+    return ""
 }

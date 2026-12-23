@@ -17,10 +17,12 @@ import com.brycewg.rememos.R
 import com.brycewg.rememos.data.local.prefs.ALLOWED_PAGE_SIZES
 import com.brycewg.rememos.data.local.prefs.DEFAULT_COLLAPSE_HEIGHT_DP
 import com.brycewg.rememos.ui.services.LocalReMemosServices
-import com.brycewg.rememos.ui.services.ReMemosServices
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AddCircle
+import top.yukonga.miuix.kmp.icon.symbol.Remove2
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -53,11 +55,11 @@ fun WritingSettingsPage(onBack: () -> Unit) {
         }
     }
 
-    SettingsSubpageScaffold(title = "写作与偏好", onBack = onBack) { innerPadding ->
-        SettingsLazyColumn(innerPadding) {
+    SettingsSubpageScaffold(title = "写作与偏好", onBack = onBack) { innerPadding, scrollConnection ->
+        SettingsLazyColumn(innerPadding, scrollConnection = scrollConnection) {
             item(key = "writing-visibility") {
                 SettingsSectionTitle("新建笔记")
-                SettingsCard {
+                SettingsPreferenceCard {
                     OverlayDropdownPreference(
                         items = visibilityOptions,
                         selectedIndex = visibilityValues.indexOf(prefs.defaultVisibility).coerceAtLeast(0),
@@ -77,7 +79,7 @@ fun WritingSettingsPage(onBack: () -> Unit) {
             }
             item(key = "writing-render") {
                 SettingsSectionTitle("正文与长笔记")
-                SettingsCard {
+                SettingsPreferenceCard {
                     SwitchPreference(
                         title = "保留单换行",
                         summary = "开启后，笔记中的单个回车将直接换行显示（与 Memos 网页端一致）",
@@ -85,7 +87,9 @@ fun WritingSettingsPage(onBack: () -> Unit) {
                         onCheckedChange = { checked -> save(preserve = checked) },
                     )
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         SettingsRow(
@@ -100,8 +104,10 @@ fun WritingSettingsPage(onBack: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                TextButton(
-                                    text = "A-",
+                                ReMemosIconButton(
+                                    symbol = MiuixIcons.Symbol.Remove2,
+                                    contentDescription = stringResource(R.string.settings_collapse_decrease),
+                                    iconSize = 20.dp,
                                     onClick = {
                                         val next = if (prefs.collapseHeightDp <= 0) 1600 else {
                                             (prefs.collapseHeightDp - 40).coerceAtLeast(140)
@@ -111,11 +117,13 @@ fun WritingSettingsPage(onBack: () -> Unit) {
                                 )
                                 Text(
                                     text = if (prefs.collapseHeightDp <= 0) "关闭" else "${prefs.collapseHeightDp}",
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.textStyles.body2.color,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurface,
                                 )
-                                TextButton(
-                                    text = "A+",
+                                ReMemosIconButton(
+                                    symbol = MiuixIcons.Symbol.AddCircle,
+                                    contentDescription = stringResource(R.string.settings_collapse_increase),
+                                    iconSize = 20.dp,
                                     onClick = {
                                         val next = if (prefs.collapseHeightDp <= 0) 140 else {
                                             (prefs.collapseHeightDp + 40).coerceAtMost(1600)
@@ -169,7 +177,7 @@ fun WritingSettingsPage(onBack: () -> Unit) {
             item(key = "writing-hint") {
                 SettingsHint(
                     "所有偏好会立即生效并持久化到本机；默认可见性与预览用于之后新建的笔记。",
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 28.dp),
                 )
             }
         }

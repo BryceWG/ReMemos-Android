@@ -8,7 +8,6 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,7 +48,8 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.brycewg.rememos.data.remote.memos.MemosApiClient
@@ -66,7 +66,14 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Save
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import com.brycewg.rememos.R
+import com.brycewg.rememos.ui.components.LabeledIconAction
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.ByteArrayOutputStream
@@ -313,7 +320,7 @@ fun ShareCardDialog(
 
     OverlayDialog(
         show = show,
-        title = "分享笔记为图片",
+        title = null,
         summary = null,
         onDismissRequest = { if (!exportBusy) onDismiss() },
         renderInRootScaffold = false,
@@ -322,6 +329,25 @@ fun ShareCardDialog(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "分享笔记为图片",
+                    style = MiuixTheme.textStyles.title4,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
+                ReMemosIconButton(
+                    symbol = MiuixIcons.Symbol.Close1,
+                    contentDescription = stringResource(R.string.share_close),
+                    enabled = !exportBusy,
+                    onClick = onDismiss,
+                )
+            }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -341,9 +367,14 @@ fun ShareCardDialog(
                             )
                             .border(
                                 1.dp,
-                                if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                if (selected) {
+                                    MiuixTheme.colorScheme.primary
+                                } else {
+                                    MiuixTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                },
                                 RoundedCornerShape(8.dp),
                             )
+                            .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
                             .clickable(enabled = !exportBusy) { themeId = preset.id }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -369,14 +400,28 @@ fun ShareCardDialog(
                 }
             }
 
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                ShareTogglePill("显示时间", showDate) { showDate = !showDate }
-                ShareTogglePill("显示标签", showTags) { showTags = !showTags }
-                ShareTogglePill("显示落款与字数", showWatermark) { showWatermark = !showWatermark }
+                ShareToggleBlock(
+                    label = "时间",
+                    active = showDate,
+                    enabled = !exportBusy,
+                    modifier = Modifier.weight(1f),
+                ) { showDate = !showDate }
+                ShareToggleBlock(
+                    label = "标签",
+                    active = showTags,
+                    enabled = !exportBusy,
+                    modifier = Modifier.weight(1f),
+                ) { showTags = !showTags }
+                ShareToggleBlock(
+                    label = "落款",
+                    active = showWatermark,
+                    enabled = !exportBusy,
+                    modifier = Modifier.weight(1f),
+                ) { showWatermark = !showWatermark }
             }
 
             if (truncated) {
@@ -452,9 +497,12 @@ fun ShareCardDialog(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val enabled = cardFits && !imagesLoading && !exportBusy && memo != null
-                TextButton(
-                    text = if (exportBusy) "导出中..." else "分享 PNG",
+                LabeledIconAction(
+                    symbol = MiuixIcons.Symbol.Share,
+                    label = if (exportBusy) "导出中..." else stringResource(R.string.share_share),
                     enabled = enabled,
+                    tint = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
                     onClick = {
                         launchExport("分享") { bytes ->
                             withContext(Dispatchers.Main) {
@@ -480,9 +528,11 @@ fun ShareCardDialog(
                         }
                     },
                 )
-                TextButton(
-                    text = "保存到相册",
+                LabeledIconAction(
+                    symbol = MiuixIcons.Symbol.Save,
+                    label = stringResource(R.string.share_save),
                     enabled = enabled,
+                    modifier = Modifier.weight(1f),
                     onClick = {
                         launchExport("保存到相册") { bytes ->
                             val saved = saveSharePngToMediaStore(context, bytes, theme.id)
@@ -490,9 +540,11 @@ fun ShareCardDialog(
                         }
                     },
                 )
-                TextButton(
-                    text = "复制图片",
+                LabeledIconAction(
+                    symbol = MiuixIcons.Symbol.Copy,
+                    label = stringResource(R.string.share_copy),
                     enabled = enabled,
+                    modifier = Modifier.weight(1f),
                     onClick = {
                         launchExport("复制图片") { bytes ->
                             withContext(Dispatchers.Main) {
@@ -513,46 +565,44 @@ fun ShareCardDialog(
                     },
                 )
             }
-            TextButton(
-                text = "关闭",
-                enabled = !exportBusy,
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }
 
 @Composable
-private fun ShareTogglePill(
+private fun ShareToggleBlock(
     label: String,
     active: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (active) scheme.surfaceContainer else scheme.surface)
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                if (active) {
+                    scheme.primary.copy(alpha = 0.14f)
+                } else {
+                    scheme.surfaceContainer
+                },
+            )
             .border(
                 1.dp,
-                if (active) scheme.outline else scheme.outline.copy(alpha = 0.4f),
-                RoundedCornerShape(7.dp),
+                if (active) scheme.primary else scheme.outline.copy(alpha = 0.4f),
+                RoundedCornerShape(8.dp),
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = if (active) "✓" else "○",
-            style = MiuixTheme.textStyles.footnote1,
-            color = if (active) scheme.primary else scheme.onSurfaceVariantSummary,
-        )
         Text(
             text = label,
             style = MiuixTheme.textStyles.footnote1,
-            color = if (active) scheme.onSurface else scheme.onSurfaceVariantSummary,
+            color = if (active) scheme.primary else scheme.onSurface,
+            maxLines = 1,
         )
     }
 }

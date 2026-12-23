@@ -1,16 +1,14 @@
 package com.brycewg.rememos.ui.notes
 
+import top.yukonga.miuix.kmp.basic.FloatingToolbar
+import com.brycewg.rememos.ui.components.ReMemosChip
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,19 +17,23 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,16 +45,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,21 +62,31 @@ import com.brycewg.rememos.R
 import com.brycewg.rememos.data.repository.SyncFailure
 import com.brycewg.rememos.data.repository.SyncFailureKind
 import com.brycewg.rememos.domain.model.MemoViewPreset
-import com.brycewg.rememos.domain.model.formatMemoDate
 import com.brycewg.rememos.data.update.DEFAULT_RELEASES_URL
 import com.brycewg.rememos.data.update.normalizeVersion
+import com.brycewg.rememos.ui.components.DialogActionRow
+import com.brycewg.rememos.ui.components.DropdownItemIcon
+import com.brycewg.rememos.ui.components.LabeledIconAction
+import com.brycewg.rememos.ui.components.ReMemosIconButton
+import com.brycewg.rememos.ui.components.RememosCheckboxRow
+import com.brycewg.rememos.ui.components.ReMemosTextField
+import com.brycewg.rememos.ui.components.SingleLineTagRow
+import com.brycewg.rememos.ui.components.visibilitySymbol
 import com.brycewg.rememos.ui.services.LocalReMemosServices
+import com.brycewg.rememos.ui.theme.noteContentTextStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -82,10 +94,25 @@ import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
+import top.yukonga.miuix.kmp.basic.TooltipBox
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.MultiSelect
+import top.yukonga.miuix.kmp.icon.symbol.Pin
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.icon.symbol.Remove1
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Show
+import top.yukonga.miuix.kmp.icon.symbol.Tags
+import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Menu
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
@@ -109,6 +136,11 @@ fun NotesPage(
     onNewMemo: () -> Unit,
     onOpenSearch: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
+    navigationBarVisible: Boolean = true,
+    onAtListTop: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
+    drawerTagActionTarget: String? = null,
+    onDrawerTagActionTargetChange: (String?) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val expandedNames by viewModel.expandedNames.collectAsStateWithLifecycle()
@@ -118,11 +150,17 @@ fun NotesPage(
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }
+            .distinctUntilChanged()
+            .collect { atTop -> if (atTop) onAtListTop() }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val services = LocalReMemosServices.current
     val updateState by services.updateManager.state.collectAsStateWithLifecycle()
-    var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var lightboxMemoName by rememberSaveable { mutableStateOf<String?>(null) }
     var lightboxIndex by rememberSaveable { mutableIntStateOf(0) }
     var showBatchTagsDialog by rememberSaveable { mutableStateOf(false) }
@@ -135,7 +173,6 @@ fun NotesPage(
     val removeState = rememberTextFieldState()
     val oldState = rememberTextFieldState()
     val newState = rememberTextFieldState()
-    var tagActionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var tagRenameTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var tagDeleteTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
@@ -183,8 +220,7 @@ fun NotesPage(
             listState.scrollToItem(0)
         }
     }
-    BackHandler(enabled = drawerOpen) { drawerOpen = false }
-    BackHandler(enabled = !drawerOpen && uiState.batchMode) { viewModel.exitBatchMode() }
+    BackHandler(enabled = uiState.batchMode) { viewModel.exitBatchMode() }
 
     val nearListEnd by remember {
         derivedStateOf {
@@ -223,6 +259,25 @@ fun NotesPage(
         )
     }
 
+    val batchMoreEntry = remember(uiState.batchBusy) {
+        DropdownEntry(
+            items = listOf(
+                DropdownItem(
+                    text = "反选",
+                    enabled = !uiState.batchBusy,
+                    icon = { modifier -> DropdownItemIcon(MiuixIcons.Symbol.MultiSelect, modifier) },
+                    onClick = viewModel::invertBatchSelection,
+                ),
+                DropdownItem(
+                    text = "清空选择",
+                    enabled = !uiState.batchBusy,
+                    icon = { modifier -> DropdownItemIcon(MiuixIcons.Symbol.Close1, modifier) },
+                    onClick = viewModel::clearBatchSelection,
+                ),
+            ),
+        )
+    }
+
     val lastSyncedText = formatLastSyncedText(uiState.lastSyncedAtEpochMs)
     val activeFilter = uiState.filter
     val selectedCount = uiState.batchSelected.size
@@ -241,7 +296,12 @@ fun NotesPage(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MiuixTheme.colorScheme.surface,
-            snackbarHost = { SnackbarHost(state = snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(
+                    state = snackbarHostState,
+                    modifier = Modifier.padding(bottom = contentPadding.calculateBottomPadding() + 64.dp),
+                )
+            },
             topBar = {
                 TopAppBar(
                     title = if (uiState.batchMode) {
@@ -253,44 +313,53 @@ fun NotesPage(
                     },
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
-                        if (!uiState.batchMode) {
-                            IconButton(onClick = { drawerOpen = true }) {
-                                Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Menu),
-                                    contentDescription = "打开筛选抽屉",
-                                )
-                            }
-                        }
-                    },
-                    actions = {
                         if (uiState.batchMode) {
-                            TextButton(
-                                text = "全选",
-                                onClick = viewModel::selectAllMatched,
-                                enabled = !batchBusy,
-                            )
-                            TextButton(
-                                text = "反选",
-                                onClick = viewModel::invertBatchSelection,
-                                enabled = !batchBusy,
-                            )
-                            TextButton(
-                                text = "退出",
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.Close1,
+                                contentDescription = stringResource(R.string.notes_exit_batch),
                                 onClick = viewModel::exitBatchMode,
                                 enabled = !batchBusy,
                             )
                         } else {
-                            IconButton(onClick = onOpenSearch) {
-                                Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
-                                    contentDescription = "搜索",
-                                )
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.Menu,
+                                contentDescription = stringResource(R.string.notes_open_drawer),
+                                onClick = onOpenDrawer,
+                            )
+                        }
+                    },
+                    actions = {
+                        if (uiState.batchMode) {
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.SelectAll,
+                                contentDescription = stringResource(R.string.notes_select_all),
+                                onClick = viewModel::selectAllMatched,
+                                enabled = !batchBusy,
+                            )
+                            TooltipBox(text = stringResource(R.string.notes_batch_more)) {
+                                OverlayIconDropdownMenu(
+                                    entry = batchMoreEntry,
+                                    enabled = !batchBusy,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                                        contentDescription = stringResource(R.string.notes_batch_more),
+                                    )
+                                }
                             }
-                            OverlayIconDropdownMenu(entry = sortEntry) {
-                                Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Sort1),
-                                    contentDescription = "显示与排序",
-                                )
+                        } else {
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.Search,
+                                contentDescription = stringResource(R.string.notes_search),
+                                onClick = onOpenSearch,
+                            )
+                            TooltipBox(text = stringResource(R.string.notes_sort)) {
+                                OverlayIconDropdownMenu(entry = sortEntry) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Sort1),
+                                        contentDescription = stringResource(R.string.notes_sort),
+                                    )
+                                }
                             }
                         }
                     },
@@ -302,6 +371,7 @@ fun NotesPage(
                 onRefresh = viewModel::refresh,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+                refreshTextStyle = MiuixTheme.textStyles.footnote1,
             ) {
                 LazyColumn(
                     state = listState,
@@ -329,7 +399,7 @@ fun NotesPage(
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp)
                                     .padding(bottom = 8.dp),
-                                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -352,9 +422,11 @@ fun NotesPage(
                                             )
                                         }
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        TextButton(
-                                            text = "前往下载",
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        ReMemosIconButton(
+                                            symbol = MiuixIcons.Symbol.Download,
+                                            contentDescription = stringResource(R.string.notes_update_download),
+                                            tint = MiuixTheme.colorScheme.primary,
                                             onClick = {
                                                 val target = availableUpdate.downloadUrl
                                                     .trim()
@@ -369,8 +441,9 @@ fun NotesPage(
                                                 }
                                             },
                                         )
-                                        TextButton(
-                                            text = "关闭",
+                                        ReMemosIconButton(
+                                            symbol = MiuixIcons.Symbol.Close1,
+                                            contentDescription = stringResource(R.string.notes_dismiss_update),
                                             onClick = {
                                                 services.updateManager.dismissAvailableUpdate()
                                             },
@@ -389,7 +462,6 @@ fun NotesPage(
                                 onToggleDate = viewModel::toggleDate,
                                 onClear = viewModel::clearFilters,
                                 onEnterBatch = { viewModel.enterBatchMode() },
-                                onClearSelection = viewModel::clearBatchSelection,
                             )
                         }
                     }
@@ -399,7 +471,7 @@ fun NotesPage(
                                 text = uiState.batchProgress ?: "正在处理批量操作…",
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 6.dp),
                             )
                         }
                     }
@@ -480,10 +552,15 @@ fun NotesPage(
         }
 
         if (!uiState.isArchivedView && !uiState.batchMode) {
+            val fabShift by animateDpAsState(
+                targetValue = if (navigationBarVisible) 0.dp else 56.dp,
+                label = "notesFabShift",
+            )
             FloatingActionButton(
                 onClick = onNewMemo,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
+                    .offset { IntOffset(0, fabShift.roundToPx()) }
                     .padding(
                         end = 16.dp,
                         bottom = contentPadding.calculateBottomPadding() + 8.dp,
@@ -501,7 +578,6 @@ fun NotesPage(
             BatchActionBar(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 uiState = uiState,
-                contentPadding = contentPadding,
                 onTags = { showBatchTagsDialog = true },
                 onVisibility = { showBatchVisibilityDialog = true },
                 onPin = { showBatchPinDialog = true },
@@ -513,48 +589,6 @@ fun NotesPage(
             )
         }
 
-        // Side drawer overlay
-        if (drawerOpen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .clickable { drawerOpen = false },
-            )
-        }
-        AnimatedVisibility(
-            visible = drawerOpen,
-            enter = slideInHorizontally { -it },
-            exit = slideOutHorizontally { -it },
-            modifier = Modifier.align(Alignment.CenterStart),
-        ) {
-            NotesDrawer(
-                accountUsername = accountUsername,
-                uiState = uiState,
-                dateCounts = dateCounts,
-                collapsedTags = collapsedTags,
-                lastSyncedText = lastSyncedText,
-                contentPadding = contentPadding,
-                onClose = { drawerOpen = false },
-                onRefresh = viewModel::refresh,
-                onSelectView = {
-                    viewModel.selectView(it)
-                    drawerOpen = false
-                },
-                onToggleTag = {
-                    viewModel.toggleTag(it)
-                    drawerOpen = false
-                },
-                onToggleTagExpanded = viewModel::toggleTagExpanded,
-                onExpandAllTags = viewModel::expandAllTags,
-                onCollapseAllTags = viewModel::collapseAllTags,
-                onToggleDate = {
-                    viewModel.toggleDate(it)
-                    drawerOpen = false
-                },
-                onTagMore = { tagActionTarget = it },
-            )
-        }
     }
 
     if (lightboxMemoName != null && lightboxImages.isNotEmpty()) {
@@ -577,32 +611,20 @@ fun NotesPage(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            val tagTabs = listOf("add" to "添加", "remove" to "移除", "replace" to "重命名")
+            TabRowWithContour(
+                tabs = tagTabs.map { it.second },
+                selectedTabIndex = tagTabs.indexOfFirst { it.first == batchTagTab }.coerceAtLeast(0),
+                onTabSelected = { batchTagTab = tagTabs[it].first },
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf("add" to "添加", "remove" to "移除", "replace" to "重命名").forEach { (id, label) ->
-                    TextButton(
-                        text = label,
-                        onClick = { batchTagTab = id },
-                        colors = if (batchTagTab == id) {
-                            ButtonDefaults.textButtonColorsPrimary()
-                        } else {
-                            ButtonDefaults.textButtonColors()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+            )
             when (batchTagTab) {
                 "add" -> {
-                    TextField(
+                    ReMemosTextField(
                         state = addState,
+                        placeholder = "标签（空格或逗号分隔）",
                         modifier = Modifier.fillMaxWidth(),
-                        label = "标签（空格或逗号分隔）",
-                        useLabelAsPlaceholder = true,
                         enabled = !batchBusy,
-                        lineLimits = TextFieldLineLimits.SingleLine,
                     )
                     TextButton(
                         text = "应用添加",
@@ -616,18 +638,17 @@ fun NotesPage(
                     )
                 }
                 "remove" -> {
-                    TextField(
+                    ReMemosTextField(
                         state = removeState,
+                        placeholder = "要移除的标签",
                         modifier = Modifier.fillMaxWidth(),
-                        label = "要移除的标签",
-                        useLabelAsPlaceholder = true,
                         enabled = !batchBusy,
-                        lineLimits = TextFieldLineLimits.SingleLine,
                     )
-                    TextButton(
-                        text = if (batchIncludeChildren) "✓ 同时移除子标签" else "同时移除子标签",
-                        onClick = { batchIncludeChildren = !batchIncludeChildren },
-                        modifier = Modifier.fillMaxWidth(),
+                    RememosCheckboxRow(
+                        label = "同时移除子标签",
+                        checked = batchIncludeChildren,
+                        onCheckedChange = { batchIncludeChildren = it },
+                        enabled = !batchBusy,
                     )
                     TextButton(
                         text = "确认移除",
@@ -641,26 +662,23 @@ fun NotesPage(
                     )
                 }
                 else -> {
-                    TextField(
+                    ReMemosTextField(
                         state = oldState,
+                        placeholder = "原标签",
                         modifier = Modifier.fillMaxWidth(),
-                        label = "原标签",
-                        useLabelAsPlaceholder = true,
                         enabled = !batchBusy,
-                        lineLimits = TextFieldLineLimits.SingleLine,
                     )
-                    TextField(
+                    ReMemosTextField(
                         state = newState,
+                        placeholder = "新标签",
                         modifier = Modifier.fillMaxWidth(),
-                        label = "新标签",
-                        useLabelAsPlaceholder = true,
                         enabled = !batchBusy,
-                        lineLimits = TextFieldLineLimits.SingleLine,
                     )
-                    TextButton(
-                        text = if (batchIncludeChildren) "✓ 同步重命名子标签" else "同步重命名子标签",
-                        onClick = { batchIncludeChildren = !batchIncludeChildren },
-                        modifier = Modifier.fillMaxWidth(),
+                    RememosCheckboxRow(
+                        label = "同步重命名子标签",
+                        checked = batchIncludeChildren,
+                        onCheckedChange = { batchIncludeChildren = it },
+                        enabled = !batchBusy,
                     )
                     TextButton(
                         text = "执行替换",
@@ -728,14 +746,14 @@ fun NotesPage(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             listOf("PRIVATE", "PROTECTED", "PUBLIC").forEach { value ->
-                TextButton(
+                DialogActionRow(
                     text = visibilityLabel(value),
+                    symbol = visibilitySymbol(value),
+                    enabled = !batchBusy,
                     onClick = {
                         showBatchVisibilityDialog = false
                         viewModel.batchSetVisibility(value)
                     },
-                    enabled = !batchBusy,
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             TextButton(
@@ -756,23 +774,22 @@ fun NotesPage(
         renderInRootScaffold = false,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            TextButton(
+            DialogActionRow(
                 text = "批量置顶",
+                enabled = !batchBusy,
+                primary = true,
                 onClick = {
                     showBatchPinDialog = false
                     viewModel.batchSetPinned(true)
                 },
-                enabled = !batchBusy,
-                modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(
+            DialogActionRow(
                 text = "批量取消置顶",
+                enabled = !batchBusy,
                 onClick = {
                     showBatchPinDialog = false
                     viewModel.batchSetPinned(false)
                 },
-                enabled = !batchBusy,
-                modifier = Modifier.fillMaxWidth(),
             )
             TextButton(
                 text = "取消",
@@ -784,35 +801,34 @@ fun NotesPage(
     }
 
     // Drawer tag action dialogs
-    val actionTag = tagActionTarget
+    val actionTag = drawerTagActionTarget
     OverlayDialog(
         show = actionTag != null,
         title = if (actionTag != null) "#$actionTag" else "标签操作",
         summary = "选择标签操作",
-        onDismissRequest = { tagActionTarget = null },
-        renderInRootScaffold = false,
+        onDismissRequest = { onDrawerTagActionTargetChange(null) },
+        renderInRootScaffold = true,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            TextButton(
+            DialogActionRow(
                 text = "重命名标签",
+                primary = true,
                 onClick = {
                     tagRenameTarget = actionTag
-                    tagActionTarget = null
+                    onDrawerTagActionTargetChange(null)
                 },
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(
+            DialogActionRow(
                 text = "删除标签",
+                destructive = true,
                 onClick = {
                     tagDeleteTarget = actionTag
-                    tagActionTarget = null
+                    onDrawerTagActionTargetChange(null)
                 },
-                modifier = Modifier.fillMaxWidth(),
             )
             TextButton(
                 text = "取消",
-                onClick = { tagActionTarget = null },
+                onClick = { onDrawerTagActionTargetChange(null) },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -838,23 +854,21 @@ fun NotesPage(
         title = "重命名标签 #$renameTag",
         summary = "将批量修改包含该标签的笔记正文；代码块与行内代码中的 #文字 不会改变。\n$renameScopeText",
         onDismissRequest = { tagRenameTarget = null },
-        renderInRootScaffold = false,
+        renderInRootScaffold = true,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextField(
+            ReMemosTextField(
                 state = renameState,
+                placeholder = "新标签名",
                 modifier = Modifier.fillMaxWidth(),
-                label = "新标签名（例如 项目/归档）",
-                useLabelAsPlaceholder = true,
-                lineLimits = TextFieldLineLimits.SingleLine,
             )
-            TextButton(
-                text = if (batchIncludeChildren) "✓ 同步重命名子标签" else "同步重命名子标签",
-                onClick = { batchIncludeChildren = !batchIncludeChildren },
-                modifier = Modifier.fillMaxWidth(),
+            RememosCheckboxRow(
+                label = "同步重命名子标签",
+                checked = batchIncludeChildren,
+                onCheckedChange = { batchIncludeChildren = it },
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -903,16 +917,16 @@ fun NotesPage(
         title = "删除标签 #$deleteTag",
         summary = "将从包含该标签的笔记正文中移除；代码块与行内代码中的 #文字 不会改变。\n$deleteScopeText",
         onDismissRequest = { tagDeleteTarget = null },
-        renderInRootScaffold = false,
+        renderInRootScaffold = true,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextButton(
-                text = if (batchIncludeChildren) "✓ 同时移除子标签" else "同时移除子标签",
-                onClick = { batchIncludeChildren = !batchIncludeChildren },
-                modifier = Modifier.fillMaxWidth(),
+            RememosCheckboxRow(
+                label = "同时移除子标签",
+                checked = batchIncludeChildren,
+                onCheckedChange = { batchIncludeChildren = it },
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -948,70 +962,73 @@ private fun ActiveFilterBar(
     onToggleDate: (String) -> Unit,
     onClear: () -> Unit,
     onEnterBatch: () -> Unit,
-    onClearSelection: () -> Unit,
 ) {
     val filter = uiState.filter
     if (!filter.hasActiveFilter && !uiState.batchMode) return
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        if (filter.hasActiveFilter) {
-            Text(
-                text = "当前筛选:",
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        }
         if (filter.view != MemoViewPreset.ALL) {
             FilterChip(
-                text = "${viewLabel(filter.view)} ×",
+                text = viewLabel(filter.view),
                 onClick = { onSelectView(MemoViewPreset.ALL) },
+                showClose = true,
             )
         }
         if (filter.tag.isNotBlank()) {
-            FilterChip(text = "#${filter.tag} ×", onClick = { onToggleTag(filter.tag) })
+            FilterChip(
+                text = "#${filter.tag}",
+                onClick = { onToggleTag(filter.tag) },
+                showClose = true,
+            )
         }
         if (filter.date.isNotBlank()) {
-            FilterChip(text = "📅 ${filter.date} ×", onClick = { onToggleDate(filter.date) })
+            FilterChip(
+                text = filter.date,
+                onClick = { onToggleDate(filter.date) },
+                showClose = true,
+            )
         }
         if (filter.hasActiveFilter) {
-            FilterChip(text = "全部清除", onClick = onClear, primary = true)
             if (!uiState.batchMode) {
-                FilterChip(text = "批量管理结果", onClick = onEnterBatch, primary = true)
+                FilterChip(
+                    text = stringResource(R.string.notes_batch_manage),
+                    onClick = onEnterBatch,
+                    primary = true,
+                    icon = MiuixIcons.Symbol.MultiSelect,
+                )
             }
-        }
-        if (uiState.batchMode) {
-            FilterChip(
-                text = "已选 ${uiState.batchSelected.size} 条 · 清空",
-                onClick = onClearSelection,
-                primary = true,
+            ReMemosIconButton(
+                symbol = MiuixIcons.Symbol.Close1,
+                contentDescription = stringResource(R.string.notes_filter_clear),
+                onClick = onClear,
+                iconSize = 20.dp,
             )
         }
     }
 }
 
 @Composable
-private fun FilterChip(text: String, onClick: () -> Unit, primary: Boolean = false) {
-    Text(
+private fun FilterChip(
+    text: String,
+    onClick: () -> Unit,
+    primary: Boolean = false,
+    showClose: Boolean = false,
+    icon: top.yukonga.miuix.kmp.symbol.VariableSymbol? = null,
+) {
+    val scheme = MiuixTheme.colorScheme
+    ReMemosChip(
         text = text,
-        style = MiuixTheme.textStyles.footnote1,
-        color = if (primary) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(
-                if (primary) {
-                    MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
-                } else {
-                    MiuixTheme.colorScheme.surfaceContainer
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+        onClick = onClick,
+        leadingSymbol = icon,
+        trailingSymbol = if (showClose) MiuixIcons.Symbol.Close1 else null,
+        containerColor = if (primary) scheme.surfaceContainerHighest else scheme.tertiaryContainer,
+        contentColor = if (primary) scheme.onSurface else scheme.onTertiaryContainer,
     )
 }
 
@@ -1028,7 +1045,6 @@ private fun viewLabel(view: MemoViewPreset): String = when (view) {
 private fun BatchActionBar(
     modifier: Modifier = Modifier,
     uiState: NotesUiState,
-    contentPadding: PaddingValues,
     onTags: () -> Unit,
     onVisibility: () -> Unit,
     onPin: () -> Unit,
@@ -1037,44 +1053,97 @@ private fun BatchActionBar(
     onDelete: () -> Unit,
 ) {
     val enabled = !uiState.batchBusy
-    Card(
+    val density = LocalDensity.current
+    val bottomInset = with(density) {
+        maxOf(
+            24.dp,
+            WindowInsets.navigationBars.getBottom(this).toDp(),
+            WindowInsets.displayCutout.getBottom(this).toDp(),
+            WindowInsets.captionBar.getBottom(this).toDp(),
+        )
+    }
+    val selectedVisibilities = uiState.batchSelected.mapNotNull { name ->
+        uiState.memos.firstOrNull { it.name == name }?.visibility
+    }.distinct()
+    val visibilityIcon = if (selectedVisibilities.size == 1) {
+        visibilitySymbol(selectedVisibilities.first())
+    } else {
+        MiuixIcons.Symbol.Show
+    }
+    Box(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(
-                start = 8.dp,
-                end = 8.dp,
-                bottom = contentPadding.calculateBottomPadding() + 4.dp,
-            ),
-        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            .widthIn(max = 480.dp)
+            .fillMaxWidth(0.9f)
+            .padding(bottom = bottomInset),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (uiState.batchBusy || uiState.batchProgress != null) {
-                Text(
-                    text = uiState.batchProgress ?: "正在处理批量操作…",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.primary,
-                )
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
+        FloatingToolbar(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 24.dp,
+            outSidePadding = PaddingValues(0.dp),
+            showDivider = true,
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                TextButton(text = "标签管理", onClick = onTags, enabled = enabled)
-                TextButton(text = "可见性", onClick = onVisibility, enabled = enabled)
-                TextButton(text = "置顶", onClick = onPin, enabled = enabled)
-                TextButton(
-                    text = if (uiState.isArchivedView) "恢复" else "归档",
-                    onClick = onArchive,
-                    enabled = enabled,
-                )
-                TextButton(text = "导出 MD", onClick = onExport, enabled = enabled)
-                TextButton(
-                    text = "删除",
-                    onClick = onDelete,
-                    enabled = enabled,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
+                if (uiState.batchBusy || uiState.batchProgress != null) {
+                    Text(
+                        text = uiState.batchProgress ?: "正在处理批量操作…",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    LabeledIconAction(
+                        symbol = MiuixIcons.Symbol.Tags,
+                        label = stringResource(R.string.notes_batch_tags),
+                        onClick = onTags,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabeledIconAction(
+                        symbol = visibilityIcon,
+                        label = stringResource(R.string.notes_batch_visibility),
+                        onClick = onVisibility,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabeledIconAction(
+                        symbol = MiuixIcons.Symbol.Pin,
+                        label = stringResource(R.string.notes_batch_pin),
+                        onClick = onPin,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabeledIconAction(
+                        symbol = if (uiState.isArchivedView) MiuixIcons.Symbol.Reset else MiuixIcons.Symbol.Folder,
+                        label = stringResource(
+                            if (uiState.isArchivedView) R.string.notes_batch_restore else R.string.notes_batch_archive,
+                        ),
+                        onClick = onArchive,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabeledIconAction(
+                        symbol = MiuixIcons.Symbol.Remove1,
+                        label = stringResource(R.string.notes_batch_export),
+                        onClick = onExport,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LabeledIconAction(
+                        symbol = MiuixIcons.Symbol.Delete,
+                        label = stringResource(R.string.notes_batch_delete),
+                        onClick = onDelete,
+                        enabled = enabled,
+                        tint = MiuixTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -1088,7 +1157,7 @@ private fun SyncHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 28.dp)
             .padding(top = 4.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -1123,9 +1192,11 @@ private fun SyncHeader(
                     color = MiuixTheme.colorScheme.error,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(
-                    text = stringResource(R.string.notes_retry),
+                ReMemosIconButton(
+                    symbol = MiuixIcons.Symbol.Refresh,
+                    contentDescription = stringResource(R.string.notes_retry),
                     onClick = onRetry,
+                    iconSize = 20.dp,
                 )
             }
         }
@@ -1148,12 +1219,19 @@ fun MemoCard(
     val images = remember(memo.attachments) { memo.attachments.filter { it.isImage } }
     val files = remember(memo.attachments) { memo.attachments.filterNot { it.isImage } }
     val haptic = LocalHapticFeedback.current
+    var contentOverflow by remember(memo.name) { mutableStateOf(false) }
+    val borderModifier = Modifier.border(
+        if (batchMode && selected) 1.5.dp else 1.dp,
+        if (batchMode && selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.dividerLine,
+        RoundedCornerShape(CardDefaults.CornerRadius),
+    )
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .padding(bottom = 12.dp),
-        insideMargin = PaddingValues(16.dp),
+            .padding(bottom = 10.dp)
+            .then(borderModifier),
+        insideMargin = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 14.dp),
         showIndication = true,
         onClick = onClick,
         onLongPress = onLongPress?.let { callback ->
@@ -1163,30 +1241,32 @@ fun MemoCard(
             }
         },
     ) {
-        if (batchMode) {
-            Text(
-                text = if (selected) "✓ 已选" else "选择",
-                style = MiuixTheme.textStyles.footnote1,
-                color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            )
-            Spacer(Modifier.height(4.dp))
+        MemoMetaRow(memo = memo) {
+            // Same 32dp slot in both modes, so entering batch mode never shifts the card.
+            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                if (batchMode) {
+                    Checkbox(
+                        state = if (selected) ToggleableState.On else ToggleableState.Off,
+                        onClick = onClick,
+                    )
+                } else if (memo.canModify) {
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.Edit,
+                        contentDescription = stringResource(R.string.notes_edit),
+                        onClick = onEdit,
+                        iconSize = 17.dp,
+                        buttonSize = 32.dp,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    )
+                }
+            }
         }
-        if (memo.pinned) {
-            Text(
-                text = stringResource(R.string.notes_pinned),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.height(4.dp))
-        }
+        Spacer(Modifier.height(4.dp))
         if (memo.content.isBlank()) {
             Text(
                 text = stringResource(R.string.notes_empty_content),
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                maxLines = 6,
-                overflow = TextOverflow.Ellipsis,
+                style = noteContentTextStyle(MiuixTheme.textStyles.body2),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         } else {
             CollapsibleMarkdown(
@@ -1198,62 +1278,20 @@ fun MemoCard(
                 onToggleExpanded = onToggleExpanded,
                 onTaskClick = onTaskClick,
                 tasksEnabled = memo.canEditTasks && !batchMode,
+                onOverflowChanged = { contentOverflow = it },
             )
         }
         if (images.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            ImageAttachmentGrid(
-                images = images,
-                onOpenImage = onOpenImage,
-            )
+            Spacer(Modifier.height(8.dp))
+            ImageAttachmentGrid(images = images, onOpenImage = onOpenImage)
         }
         if (files.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             FileAttachments(files = files)
         }
-        if (memo.tags.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                memo.tags.forEach { tag ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "#$tag",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = memoMetaLine(memo),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.weight(1f),
-            )
-            if (memo.canModify && !batchMode) {
-                TextButton(
-                    text = stringResource(R.string.notes_edit),
-                    onClick = onEdit,
-                )
-            }
+        if (memo.tags.isNotEmpty() && contentOverflow && !expanded) {
+            Spacer(Modifier.height(8.dp))
+            SingleLineTagRow(tags = memo.tags)
         }
     }
 }
@@ -1263,7 +1301,7 @@ private fun NotesLoadingState() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 96.dp, start = 24.dp, end = 24.dp),
+            .padding(top = 96.dp, start = 28.dp, end = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -1285,7 +1323,7 @@ private fun NotesEmptyState(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 96.dp, start = 24.dp, end = 24.dp),
+            .padding(top = 96.dp, start = 28.dp, end = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1320,7 +1358,7 @@ private fun NotesErrorState(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 96.dp, start = 24.dp, end = 24.dp),
+            .padding(top = 96.dp, start = 28.dp, end = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1364,16 +1402,6 @@ fun visibilityLabel(visibility: String): String = when (visibility.uppercase()) 
     "PUBLIC" -> stringResource(R.string.visibility_public)
     "PROTECTED" -> stringResource(R.string.visibility_protected)
     else -> stringResource(R.string.visibility_private)
-}
-
-@Composable
-fun memoMetaLine(memo: MemoUiModel): String {
-    val parts = buildList {
-        val dateLabel = formatMemoDate(memo.displayTimeEpochMs)
-        if (dateLabel.isNotBlank()) add(dateLabel)
-        add(visibilityLabel(memo.visibility))
-    }
-    return parts.joinToString(" · ")
 }
 
 fun formatMemoTime(epochMs: Long, pattern: String = "yyyy-MM-dd HH:mm"): String {

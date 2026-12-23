@@ -1,9 +1,12 @@
 package com.brycewg.rememos.ui.theme
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.brycewg.rememos.data.local.prefs.DEFAULT_COLLAPSE_HEIGHT_DP
 import com.brycewg.rememos.data.local.prefs.DEFAULT_EDITOR_FONT_SIZE
 import com.brycewg.rememos.data.local.prefs.DEFAULT_NOTE_FONT_SIZE
@@ -41,3 +44,28 @@ data class ReMemosTypography(
 }
 
 val LocalReMemosTypography = staticCompositionLocalOf { ReMemosTypography() }
+
+
+/** Note content style: noteFontSize + noteFontFamily, used by list/detail/preview/search/day content. */
+@Composable
+fun noteContentTextStyle(base: TextStyle = MiuixTheme.textStyles.body1): TextStyle {
+    val typography = LocalReMemosTypography.current
+    val size = typography.noteFontSize.coerceIn(12, 22)
+    return base.copy(
+        fontSize = size.sp,
+        lineHeight = (size * 1.6f).coerceAtLeast(18f).sp,
+        fontFamily = typography.noteFontFamily ?: base.fontFamily,
+    )
+}
+
+/** Editor input style: editorFontSize + editorFontFamily. */
+@Composable
+fun editorContentTextStyle(base: TextStyle = MiuixTheme.textStyles.body1): TextStyle {
+    val typography = LocalReMemosTypography.current
+    val size = typography.editorFontSize.coerceIn(12, 22)
+    return base.copy(
+        fontSize = size.sp,
+        lineHeight = (size * 1.55f).sp,
+        fontFamily = typography.editorFontFamily ?: base.fontFamily,
+    )
+}

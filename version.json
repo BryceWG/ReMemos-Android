@@ -1,6 +1,6 @@
 {
-  "version": "0.6.1",
+  "version": "0.7.0",
   "releaseDate": "2026-12-23",
-  "notes": "开发阶段数据库不匹配时重建本地缓存并重新全量同步，修复旧本地数据库导致的启动崩溃。",
+  "notes": "界面整理：操作图标化与菜单收敛、悬浮导航栏滚动收合、抽屉层级与日历布局优化、统一字阶并严格区分界面/笔记/编辑字号。",
   "downloadUrl": "https://github.com/BryceWG/ReMemos-Android/releases/latest"
 }

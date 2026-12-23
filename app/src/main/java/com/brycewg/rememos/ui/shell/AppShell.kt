@@ -1,24 +1,45 @@
 package com.brycewg.rememos.ui.shell
 
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.dp
 import com.brycewg.rememos.R
 import com.brycewg.rememos.data.local.MemoLocalStore
@@ -29,7 +50,9 @@ import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.ui.attachments.AttachmentsPage
 import com.brycewg.rememos.ui.calendar.CalendarPage
+import com.brycewg.rememos.ui.notes.NotesDrawer
 import com.brycewg.rememos.ui.notes.NotesPage
+import com.brycewg.rememos.ui.notes.formatLastSyncedText
 import com.brycewg.rememos.ui.notes.NotesViewModel
 import com.brycewg.rememos.ui.settings.SettingsGroup
 import com.brycewg.rememos.ui.settings.SettingsPage
@@ -45,7 +68,7 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Notes
-import top.yukonga.miuix.kmp.icon.symbol.Schedule
+import top.yukonga.miuix.kmp.icon.symbol.Weeks
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -83,7 +106,7 @@ fun AppShell(
     val icons = remember {
         listOf(
             MiuixIcons.Symbol.Notes.toImageVector(),
-            MiuixIcons.Symbol.Schedule.toImageVector(),
+            MiuixIcons.Symbol.Weeks.toImageVector(),
             MiuixIcons.Symbol.File.toImageVector(),
             MiuixIcons.Symbol.Settings.toImageVector(),
         )
@@ -91,6 +114,71 @@ fun AppShell(
     val backdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val notesUiState by notesViewModel.uiState.collectAsStateWithLifecycle()
+    val dateCounts by notesViewModel.dateCounts.collectAsStateWithLifecycle()
+    val collapsedTags by notesViewModel.collapsedTags.collectAsStateWithLifecycle()
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var drawerTagActionTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val lastSyncedText = formatLastSyncedText(notesUiState.lastSyncedAtEpochMs)
+    val context = LocalContext.current
+    val accessibilityManager = remember(context) {
+        context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+    }
+    var talkBackEnabled by remember {
+        mutableStateOf(accessibilityManager?.isTouchExplorationEnabled == true)
+    }
+    DisposableEffect(accessibilityManager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { enabled ->
+            talkBackEnabled = enabled
+        }
+        accessibilityManager?.addTouchExplorationStateChangeListener(listener)
+        onDispose {
+            accessibilityManager?.removeTouchExplorationStateChangeListener(listener)
+        }
+    }
+    val scrollThresholdPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val scrollTracker = remember(scrollThresholdPx) { NavigationBarScrollTracker(scrollThresholdPx) }
+    val navVisibleState = remember { mutableStateOf(true) }
+    val navVisible = navVisibleState.value
+    fun showNavigation() {
+        scrollTracker.reset()
+        navVisibleState.value = true
+    }
+    val currentTalkBack by rememberUpdatedState(talkBackEnabled)
+    val nestedScrollConnection = remember(scrollTracker) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (!currentTalkBack && consumed.y != 0f) {
+                    val target = scrollTracker.onVerticalScroll(consumed.y)
+                    if (target != null && target != navVisibleState.value) {
+                        navVisibleState.value = target
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) showNavigation()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) { showNavigation() }
+    LaunchedEffect(selection.selectedIndex) { showNavigation() }
+    LaunchedEffect(notesUiState.batchMode) {
+        if (!notesUiState.batchMode) showNavigation()
+    }
+    LaunchedEffect(talkBackEnabled) {
+        if (talkBackEnabled) showNavigation()
+    }
+    BackHandler(enabled = drawerOpen) { drawerOpen = false }
     LaunchedEffect(pendingMessage) {
         val message = pendingMessage ?: return@LaunchedEffect
         onPendingMessageShown()
@@ -122,7 +210,12 @@ fun AppShell(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MiuixTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(state = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                state = snackbarHostState,
+                modifier = Modifier.padding(bottom = pageContentPadding.calculateBottomPadding() + 64.dp),
+            )
+        },
     ) { _ ->
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -133,7 +226,10 @@ fun AppShell(
             ) {
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(nestedScrollConnection),
+                    userScrollEnabled = !drawerOpen && !notesUiState.batchMode,
                     overscrollEffect = null,
                 ) { index ->
                     when (destinations[index]) {
@@ -145,6 +241,11 @@ fun AppShell(
                             onNewMemo = onNewMemo,
                             onOpenSearch = onOpenSearch,
                             contentPadding = pageContentPadding,
+                            navigationBarVisible = navVisible,
+                            onAtListTop = { showNavigation() },
+                            onOpenDrawer = { drawerOpen = true },
+                            drawerTagActionTarget = drawerTagActionTarget,
+                            onDrawerTagActionTargetChange = { drawerTagActionTarget = it },
                         )
                         ShellDestination.Calendar -> CalendarPage(
                             account = account,
@@ -153,6 +254,7 @@ fun AppShell(
                             onOpenDetail = onOpenDetail,
                             onOpenEditor = onOpenEditor,
                             contentPadding = pageContentPadding,
+                            onAtListTop = { showNavigation() },
                         )
                         ShellDestination.Attachments -> AttachmentsPage(
                             account = account,
@@ -160,6 +262,7 @@ fun AppShell(
                             clientProvider = clientProvider,
                             onOpenDetail = onOpenDetail,
                             contentPadding = pageContentPadding,
+                            onAtListTop = { showNavigation() },
                         )
                         ShellDestination.Settings -> SettingsPage(
                             themePreferences = themePreferences,
@@ -170,6 +273,7 @@ fun AppShell(
                             onLogout = onLogout,
                             onOpenGroup = onOpenSettingsGroup,
                             contentPadding = pageContentPadding,
+                            onAtListTop = { showNavigation() },
                         )
                     }
                 }
@@ -177,10 +281,49 @@ fun AppShell(
             GlassNavigationBar(
                 items = navigationItems,
                 selectedIndex = selection.selectedIndex,
-                onSelect = { index -> selection.select(index) },
+                onSelect = { index ->
+                    showNavigation()
+                    selection.select(index)
+                },
                 backdrop = backdrop,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth(0.9f),
+                visible = navVisible && !notesUiState.batchMode,
             )
+            ShellDrawerLayer(
+                visible = drawerOpen,
+                onDismiss = { drawerOpen = false },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                NotesDrawer(
+                    accountUsername = account.displayName.ifBlank { account.username },
+                    uiState = notesUiState,
+                    dateCounts = dateCounts,
+                    collapsedTags = collapsedTags,
+                    lastSyncedText = lastSyncedText,
+                    onClose = { drawerOpen = false },
+                    onRefresh = notesViewModel::refresh,
+                    onSelectView = {
+                        notesViewModel.selectView(it)
+                        drawerOpen = false
+                    },
+                    onToggleTag = {
+                        notesViewModel.toggleTag(it)
+                        drawerOpen = false
+                    },
+                    onToggleTagExpanded = notesViewModel::toggleTagExpanded,
+                    onExpandAllTags = notesViewModel::expandAllTags,
+                    onCollapseAllTags = notesViewModel::collapseAllTags,
+                    onToggleDate = {
+                        notesViewModel.toggleDate(it)
+                        drawerOpen = false
+                    },
+                    onTagMore = { drawerTagActionTarget = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

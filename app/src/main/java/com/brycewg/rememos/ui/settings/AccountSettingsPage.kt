@@ -1,7 +1,6 @@
 package com.brycewg.rememos.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -25,7 +24,6 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -53,16 +51,11 @@ fun AccountSettingsPage(
         stringResource(R.string.settings_logout_summary)
     }
 
-    SettingsSubpageScaffold(title = "账号与连接", onBack = onBack) { innerPadding ->
-        SettingsLazyColumn(innerPadding) {
+    SettingsSubpageScaffold(title = "账号与连接", onBack = onBack) { innerPadding, scrollConnection ->
+        SettingsLazyColumn(innerPadding, scrollConnection = scrollConnection) {
             item(key = "account-card") {
                 SettingsSectionTitle("当前账号")
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
+                SettingsPreferenceCard {
                     BasicComponent(
                         title = stringResource(R.string.settings_account_username),
                         summary = account.username,
@@ -83,7 +76,7 @@ fun AccountSettingsPage(
             item(key = "account-hint") {
                 SettingsHint(
                     "退出登录会清除本机保存的 Memos 访问令牌、本地笔记、草稿与向量数据；AI 配置和加密密钥会保留。",
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 28.dp),
                 )
             }
         }

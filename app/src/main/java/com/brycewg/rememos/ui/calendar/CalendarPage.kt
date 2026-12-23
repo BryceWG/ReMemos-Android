@@ -1,6 +1,9 @@
 package com.brycewg.rememos.ui.calendar
 
+import com.brycewg.rememos.ui.theme.rememosHeatColors
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,20 +16,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -38,20 +45,21 @@ import com.brycewg.rememos.R
 import com.brycewg.rememos.data.local.MemoLocalStore
 import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.accountKey
+import com.brycewg.rememos.ui.components.ReMemosIconButton
+import com.brycewg.rememos.ui.components.todaySymbol
 import com.brycewg.rememos.ui.notes.ImageLightbox
 import com.brycewg.rememos.ui.notes.MemoCard
 import com.brycewg.rememos.ui.notes.NotesViewModel
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.YearMonth
 
 @Composable
@@ -62,6 +70,7 @@ fun CalendarPage(
     onOpenDetail: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
+    onAtListTop: () -> Unit = {},
 ) {
     val calendarViewModel: CalendarViewModel = viewModel(
         key = "calendar-${account.accountKey()}",
@@ -81,6 +90,17 @@ fun CalendarPage(
     }
     var lightboxMemoName by rememberSaveable { mutableStateOf<String?>(null) }
     var lightboxIndex by rememberSaveable { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }
+            .distinctUntilChanged()
+            .collect { atTop -> if (atTop) onAtListTop() }
+    }
+    val todayDay = remember(state.todayKey) {
+        state.todayKey.substringAfterLast('-').toIntOrNull() ?: 1
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -90,8 +110,9 @@ fun CalendarPage(
                 title = stringResource(R.string.calendar_title),
                 expandable = false,
                 actions = {
-                    TextButton(
-                        text = "回到今天",
+                    ReMemosIconButton(
+                        symbol = todaySymbol(todayDay),
+                        contentDescription = stringResource(R.string.calendar_today),
                         onClick = calendarViewModel::goToday,
                     )
                 },
@@ -99,6 +120,7 @@ fun CalendarPage(
         },
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding() + contentPadding.calculateTopPadding(),
@@ -110,129 +132,150 @@ fun CalendarPage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
+                    Card(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        insideMargin = PaddingValues(12.dp),
                     ) {
-                        Text(
-                            text = "${state.year}年${state.month}月",
-                            style = MiuixTheme.textStyles.title2,
-                            color = MiuixTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { calendarViewModel.shiftMonth(-1) }) {
-                                Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
-                                    contentDescription = "上个月",
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "${state.year}年${state.month}月",
+                                    style = MiuixTheme.textStyles.title3,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(start = 6.dp),
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ReMemosIconButton(
+                                        symbol = MiuixIcons.Symbol.ChevronBackward,
+                                        contentDescription = stringResource(R.string.calendar_prev_month),
+                                        iconSize = 20.dp,
+                                        onClick = { calendarViewModel.shiftMonth(-1) },
+                                    )
+                                    ReMemosIconButton(
+                                        symbol = MiuixIcons.Symbol.ChevronForward,
+                                        contentDescription = stringResource(R.string.calendar_next_month),
+                                        iconSize = 20.dp,
+                                        onClick = { calendarViewModel.shiftMonth(1) },
+                                    )
+                                }
                             }
-                            IconButton(onClick = { calendarViewModel.shiftMonth(1) }) {
-                                Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
-                                    contentDescription = "下个月",
-                                )
-                            }
-                        }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        listOf("日", "一", "二", "三", "四", "五", "六").forEach { label ->
-                            Text(
-                                text = label,
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    val month = YearMonth.of(state.year, state.month)
-                    val first = month.atDay(1)
-                    val gridStart = first.minusDays((first.dayOfWeek.value % 7).toLong())
-                    val days = (0 until 42).map { gridStart.plusDays(it.toLong()) }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        days.chunked(7).forEach { week ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                week.forEach { day ->
-                                    val dateKey = day.toString()
-                                    val inMonth = day.monthValue == state.month
-                                    val names = state.monthMap[dateKey].orEmpty()
-                                    val isToday = dateKey == state.todayKey
-                                    val isSelected = state.selectedDate == dateKey
-                                    val cellBg = when {
-                                        isSelected -> MiuixTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                        names.isNotEmpty() -> MiuixTheme.colorScheme.primary.copy(alpha = 0.06f)
-                                        inMonth -> MiuixTheme.colorScheme.surfaceContainer
-                                        else -> MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f)
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(86.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(cellBg)
-                                            .clickable { calendarViewModel.selectDate(dateKey) }
-                                            .padding(horizontal = 5.dp, vertical = 4.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                listOf("日", "一", "二", "三", "四", "五", "六").forEach { label ->
+                                    Text(
+                                        text = label,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            val month = YearMonth.of(state.year, state.month)
+                            val first = month.atDay(1)
+                            val gridStart = first.minusDays((first.dayOfWeek.value % 7).toLong())
+                            val weeks = (0 until 42)
+                                .map { gridStart.plusDays(it.toLong()) }
+                                .chunked(7)
+                                .filter { week ->
+                                    week.any { it.year == state.year && it.monthValue == state.month }
+                                }
+                            val dayLineHeight = MiuixTheme.textStyles.body2.lineHeight
+                            val countLineHeight = MiuixTheme.textStyles.footnote2.lineHeight
+                            val cellHeight = with(LocalDensity.current) {
+                                maxOf(48.dp, dayLineHeight.toDp() + countLineHeight.toDp() + 8.dp)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                weeks.forEach { week ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Text(
-                                                text = day.dayOfMonth.toString(),
-                                                style = MiuixTheme.textStyles.footnote1,
-                                                color = when {
-                                                    isSelected -> MiuixTheme.colorScheme.primary
-                                                    isToday -> MiuixTheme.colorScheme.onSurface
-                                                    inMonth -> MiuixTheme.colorScheme.onSurface
-                                                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f)
-                                                },
-                                                fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                            )
-                                            if (names.isNotEmpty()) {
+                                        week.forEach { day ->
+                                            val dateKey = day.toString()
+                                            val inMonth = day.monthValue == state.month
+                                            val names = state.monthMap[dateKey].orEmpty()
+                                            val isToday = dateKey == state.todayKey
+                                            val isSelected = state.selectedDate == dateKey
+                                            val count = if (inMonth) names.size else 0
+                                            val (heatBackground, heatContent) = rememosHeatColors(count)
+                                            val shape = RoundedCornerShape(10.dp)
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(cellHeight)
+                                                    .clip(shape)
+                                                    .background(heatBackground)
+                                                    .then(
+                                                        when {
+                                                            isSelected -> Modifier.border(
+                                                                2.dp,
+                                                                MiuixTheme.colorScheme.primary,
+                                                                shape,
+                                                            )
+                                                            isToday -> Modifier.border(
+                                                                1.dp,
+                                                                MiuixTheme.colorScheme.onSurface,
+                                                                shape,
+                                                            )
+                                                            else -> Modifier
+                                                        },
+                                                    )
+                                                    .clickable { calendarViewModel.selectDate(dateKey) },
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center,
+                                            ) {
                                                 Text(
-                                                    text = "${names.size}条",
-                                                    style = MiuixTheme.textStyles.footnote1,
-                                                    color = MiuixTheme.colorScheme.primary,
+                                                    text = day.dayOfMonth.toString(),
+                                                    style = MiuixTheme.textStyles.body2,
+                                                    color = if (inMonth) {
+                                                        heatContent
+                                                    } else {
+                                                        MiuixTheme.colorScheme.disabledOnSurface
+                                                    },
+                                                    fontWeight = if (isToday || isSelected || count > 0) {
+                                                        FontWeight.Medium
+                                                    } else {
+                                                        FontWeight.Normal
+                                                    },
+                                                    maxLines = 1,
                                                 )
+                                                if (count > 0) {
+                                                    Text(
+                                                        text = "$count 条",
+                                                        style = MiuixTheme.textStyles.footnote2,
+                                                        color = heatContent,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                    )
+                                                }
                                             }
-                                        }
-                                        names.take(2).forEach { name ->
-                                            Text(
-                                                text = state.snippets[name].orEmpty(),
-                                                style = MiuixTheme.textStyles.footnote1,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            text = if (state.monthTotal == 0) {
-                                "${state.year}年${state.month}月 没有备忘录"
-                            } else {
-                                "${state.year}年${state.month}月 共 ${state.monthTotal} 条备忘录 · 点击日期查看"
-                            },
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
+                    Text(
+                        text = if (state.monthTotal == 0) {
+                            "${state.year}年${state.month}月 没有备忘录"
+                        } else {
+                            "${state.year}年${state.month}月 共 ${state.monthTotal} 条备忘录 · 点击日期查看"
+                        },
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(start = 16.dp),
+                    )
                 }
             }
 
@@ -241,7 +284,7 @@ fun CalendarPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(start = 28.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -258,7 +301,11 @@ fun CalendarPage(
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
-                        TextButton(text = "收起", onClick = calendarViewModel::clearSelectedDate)
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.CollapseList,
+                            contentDescription = stringResource(R.string.calendar_collapse_day),
+                            onClick = calendarViewModel::clearSelectedDate,
+                        )
                     }
                 }
                 if (state.dayMemos.isEmpty()) {
@@ -266,13 +313,15 @@ fun CalendarPage(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 18.dp),
-                            contentAlignment = Alignment.Center,
+                                .padding(horizontal = 28.dp, vertical = 18.dp),
+                            contentAlignment = Alignment.CenterStart,
                         ) {
                             Text(
                                 text = "${state.selectedDate} 没有备忘录",
                                 style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

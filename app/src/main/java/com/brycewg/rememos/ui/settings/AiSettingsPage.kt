@@ -3,12 +3,16 @@ package com.brycewg.rememos.ui.settings
 import android.app.Activity
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -20,14 +24,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.brycewg.rememos.R
 import com.brycewg.rememos.data.ai.sanitizeError
 import com.brycewg.rememos.domain.model.AI_PROVIDER_PRESETS
 import com.brycewg.rememos.domain.model.AccountInfo
@@ -37,17 +41,28 @@ import com.brycewg.rememos.domain.model.PolishPreset
 import com.brycewg.rememos.domain.model.accountKey
 import com.brycewg.rememos.domain.model.aiPresetBaseUrl
 import com.brycewg.rememos.domain.model.defaultPolishPresets
+import com.brycewg.rememos.ui.components.ReMemosIconButton
+import com.brycewg.rememos.ui.components.ReMemosTextField
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.net.URI
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.icon.symbol.Show
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -116,6 +131,71 @@ fun AiSettingsPage(
         embedBaseUrl = next
     }
 
+    fun selectChatProvider(providerId: String) {
+        val base = aiPresetBaseUrl(providerId)
+        chatProvider = providerId
+        if (base.isNotEmpty()) {
+            val newOrigin = originKey(base)
+            if (newOrigin != chatOrigin && chatApiKey.isNotBlank()) {
+                chatApiKey = ""
+                chatKeyHint = "接口地址来源已变化，请重新填写该服务商的 API Key"
+            }
+            if (newOrigin != null) chatOrigin = newOrigin
+            chatBaseUrl = base
+        }
+    }
+
+    fun selectEmbedProvider(providerId: String) {
+        val base = aiPresetBaseUrl(providerId)
+        embedProvider = providerId
+        if (base.isNotEmpty()) {
+            val newOrigin = originKey(base)
+            if (newOrigin != embedOrigin && embedApiKey.isNotBlank()) {
+                embedApiKey = ""
+                embedKeyHint = "接口地址来源已变化，请重新填写该服务商的 API Key"
+            }
+            if (newOrigin != null) embedOrigin = newOrigin
+            embedBaseUrl = base
+        }
+    }
+
+    fun fetchChatModels() {
+        chatFetching = true
+        chatFetchMessage = "正在拉取模型列表..."
+        chatModels = emptyList()
+        scope.launch {
+            val result = services.aiConfigRepository.fetchModels(
+                chatBaseUrl.trim().trimEnd('/'),
+                chatApiKey,
+            )
+            chatFetching = false
+            result.onSuccess { models ->
+                chatModels = models
+                chatFetchMessage = "已获取 ${models.size} 个模型，点击下方选择："
+            }.onFailure { error ->
+                chatFetchMessage = "拉取失败: ${sanitizeError(error.message, chatApiKey)}"
+            }
+        }
+    }
+
+    fun fetchEmbedModels() {
+        embedFetching = true
+        embedFetchMessage = "正在拉取模型列表..."
+        embedModels = emptyList()
+        val base = if (embedReuse) chatBaseUrl else embedBaseUrl
+        val key = if (embedReuse) chatApiKey else embedApiKey
+        scope.launch {
+            val result = services.aiConfigRepository.fetchModels(base, key)
+            embedFetching = false
+            result.onSuccess { models ->
+                embedModels = models
+                embedFetchMessage = "已获取 ${models.size} 个模型，点击下方选择："
+            }.onFailure { error ->
+                embedFetchMessage = "拉取失败: ${sanitizeError(error.message, key)}"
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         val window = (view.context as? Activity)?.window
         val hadSecure = window?.attributes?.flags
@@ -163,111 +243,109 @@ fun AiSettingsPage(
         title = "AI 助手",
         onBack = onBack,
         snackbarHostState = snackbarHostState,
-    ) { innerPadding ->
-        SettingsLazyColumn(innerPadding) {
+    ) { innerPadding, scrollConnection ->
+        SettingsLazyColumn(innerPadding, scrollConnection = scrollConnection) {
             item(key = "ai-chat") {
                 SettingsSectionTitle("对话模型（OpenAI 兼容接口）")
-                SettingsCard {
-                    SettingsHint("用于 AI 标签建议、Markdown 排版优化、多风格润色与可选图片描述。使用 AI 功能时，笔记内容会发送给你填写的服务商；配置 Embedding 后会自动发送新增和修改的笔记。API Key 经 Android Keystore 加密存储，本页已禁用截屏。")
-                    if (keyStatus.chatKeyDecryptFailed) {
-                        Text(
-                            text = "已保存的 API Key 无法解密（系统密钥库可能已重置），请重新填写；未填写时保存会保留原密文。",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.error,
-                        )
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                SettingsPreferenceCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        for (preset in AI_PROVIDER_PRESETS) {
-                            SettingsActionPill(
-                                label = preset.name,
-                                selected = chatProvider == preset.id,
-                                onClick = {
-                                    val base = aiPresetBaseUrl(preset.id)
-                                    chatProvider = preset.id
-                                    if (base.isNotEmpty()) {
-                                        val newOrigin = originKey(base)
-                                        if (newOrigin != chatOrigin && chatApiKey.isNotBlank()) {
-                                            chatApiKey = ""
-                                            chatKeyHint = "接口地址来源已变化，请重新填写该服务商的 API Key"
-                                        }
-                                        if (newOrigin != null) chatOrigin = newOrigin
-                                        chatBaseUrl = base
-                                    }
-                                },
+                        SettingsHint("用于 AI 标签建议、Markdown 排版、多风格润色与图片描述；笔记内容会发送给所填服务商。API Key 加密存储，本页已禁用截屏。")
+                        if (keyStatus.chatKeyDecryptFailed) {
+                            Text(
+                                text = "已保存的 API Key 无法解密（系统密钥库可能已重置），请重新填写；未填写时保存会保留原密文。",
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.error,
                             )
                         }
                     }
-                    SettingsTextField(
-                        value = chatBaseUrl,
-                        onValueChange = { updateChatBaseUrl(it) },
-                        label = "API Base URL（例如 https://api.openai.com/v1）",
-                    )
-                    SettingsSecretField(
-                        value = chatApiKey,
-                        onValueChange = {
-                            chatApiKey = it
-                            if (it.isNotBlank()) chatKeyHint = ""
+                    OverlayDropdownPreference(
+                        items = AI_PROVIDER_PRESETS.map { it.name },
+                        selectedIndex = AI_PROVIDER_PRESETS.indexOfFirst { it.id == chatProvider }.coerceAtLeast(0),
+                        onSelectedIndexChange = { index ->
+                            AI_PROVIDER_PRESETS.getOrNull(index)?.let { selectChatProvider(it.id) }
                         },
-                        label = "API Key",
-                        visible = showChatKey,
+                        title = "服务商",
                     )
-                    if (chatKeyHint.isNotBlank()) {
-                        Text(
-                            text = chatKeyHint,
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.error,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SettingsTextField(
+                            value = chatBaseUrl,
+                            onValueChange = { updateChatBaseUrl(it) },
+                            placeholder = "API Base URL",
                         )
-                    }
-                    TextButton(
-                        text = if (showChatKey) "隐藏 Key" else "显示 Key",
-                        onClick = { showChatKey = !showChatKey },
-                    )
-                    SettingsTextField(
-                        value = chatModel,
-                        onValueChange = { chatModel = it },
-                        label = "默认对话模型（例如 gpt-4o-mini / deepseek-chat）",
-                    )
-                    TextButton(
-                        text = if (chatFetching) "正在拉取模型列表..." else "拉取模型列表",
-                        enabled = !chatFetching,
-                        onClick = {
-                            chatFetching = true
-                            chatFetchMessage = "正在拉取模型列表..."
-                            chatModels = emptyList()
-                            scope.launch {
-                                val result = services.aiConfigRepository.fetchModels(
-                                    chatBaseUrl.trim().trimEnd('/'),
-                                    chatApiKey,
+                        SettingsSecretField(
+                            value = chatApiKey,
+                            onValueChange = {
+                                chatApiKey = it
+                                if (it.isNotBlank()) chatKeyHint = ""
+                            },
+                            placeholder = "API Key",
+                            visible = showChatKey,
+                            trailingIcon = {
+                                ReMemosIconButton(
+                                    symbol = if (showChatKey) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
+                                    contentDescription = stringResource(
+                                        if (showChatKey) R.string.ai_hide_chat_key else R.string.ai_show_chat_key,
+                                    ),
+                                    iconSize = 20.dp,
+                                    onClick = { showChatKey = !showChatKey },
                                 )
-                                chatFetching = false
-                                result.onSuccess { models ->
-                                    chatModels = models
-                                    chatFetchMessage = "已获取 ${models.size} 个模型，点击下方选择："
-                                }.onFailure { error ->
-                                    chatFetchMessage = "拉取失败: ${sanitizeError(error.message, chatApiKey)}"
+                            },
+                        )
+                        if (chatKeyHint.isNotBlank()) {
+                            Text(
+                                text = chatKeyHint,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.error,
+                            )
+                        }
+                        SettingsTextField(
+                            value = chatModel,
+                            onValueChange = { chatModel = it },
+                            placeholder = "默认对话模型",
+                            trailingIcon = {
+                                if (chatFetching) {
+                                    Box(
+                                        modifier = Modifier.size(40.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                                    }
+                                } else {
+                                    ReMemosIconButton(
+                                        symbol = MiuixIcons.Symbol.Refresh,
+                                        contentDescription = stringResource(R.string.ai_fetch_models),
+                                        iconSize = 20.dp,
+                                        onClick = { fetchChatModels() },
+                                    )
                                 }
-                            }
-                        },
-                    )
-                    if (chatFetchMessage.isNotBlank()) {
-                        SettingsHint(chatFetchMessage)
-                    }
-                    if (chatModels.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            for (model in chatModels) {
-                                SettingsActionPill(
-                                    label = model,
-                                    selected = chatModel == model,
-                                    onClick = { chatModel = model },
-                                )
+                            },
+                        )
+                        if (chatFetchMessage.isNotBlank()) {
+                            SettingsHint(chatFetchMessage)
+                        }
+                        if (chatModels.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                for (model in chatModels) {
+                                    SettingsActionPill(
+                                        label = model,
+                                        selected = chatModel == model,
+                                        onClick = { chatModel = model },
+                                    )
+                                }
                             }
                         }
                     }
@@ -276,14 +354,21 @@ fun AiSettingsPage(
 
             item(key = "ai-embedding") {
                 SettingsSectionTitle("Embedding 向量模型与语义搜索")
-                SettingsCard {
-                    SettingsHint("使用 OpenAI /embeddings 接口，不发送 dimensions 参数，自动适配服务端返回维度。配置后会自动将新增和修改的笔记内容发送给你填写的 Embedding 服务商。")
-                    if (keyStatus.embeddingKeyDecryptFailed) {
-                        Text(
-                            text = "已保存的 Embedding API Key 无法解密（系统密钥库可能已重置），请重新填写；未填写时保存会保留原密文。",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.error,
-                        )
+                SettingsPreferenceCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SettingsHint("使用 OpenAI /embeddings 接口自动适配返回维度；配置后会自动发送新增和修改的笔记内容。")
+                        if (keyStatus.embeddingKeyDecryptFailed) {
+                            Text(
+                                text = "已保存的 Embedding API Key 无法解密（系统密钥库可能已重置），请重新填写；未填写时保存会保留原密文。",
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.error,
+                            )
+                        }
                     }
                     SwitchPreference(
                         title = "复用对话模型的接口地址与 API Key",
@@ -291,103 +376,93 @@ fun AiSettingsPage(
                         checked = embedReuse,
                         onCheckedChange = { embedReuse = it },
                     )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    OverlayDropdownPreference(
+                        items = AI_PROVIDER_PRESETS.map { it.name },
+                        selectedIndex = AI_PROVIDER_PRESETS.indexOfFirst { it.id == embedProvider }.coerceAtLeast(0),
+                        onSelectedIndexChange = { index ->
+                            AI_PROVIDER_PRESETS.getOrNull(index)?.let { selectEmbedProvider(it.id) }
+                        },
+                        title = "服务商",
+                        enabled = !embedReuse,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        for (preset in AI_PROVIDER_PRESETS) {
-                            SettingsActionPill(
-                                label = preset.name,
-                                selected = embedProvider == preset.id,
-                                enabled = !embedReuse,
-                                onClick = {
-                                    val base = aiPresetBaseUrl(preset.id)
-                                    embedProvider = preset.id
-                                    if (base.isNotEmpty()) {
-                                        val newOrigin = originKey(base)
-                                        if (newOrigin != embedOrigin && embedApiKey.isNotBlank()) {
-                                            embedApiKey = ""
-                                            embedKeyHint = "接口地址来源已变化，请重新填写该服务商的 API Key"
-                                        }
-                                        if (newOrigin != null) embedOrigin = newOrigin
-                                        embedBaseUrl = base
-                                    }
-                                },
+                        SettingsTextField(
+                            value = embedBaseUrl,
+                            onValueChange = { updateEmbedBaseUrl(it) },
+                            placeholder = "Embedding Base URL",
+                            enabled = !embedReuse,
+                        )
+                        SettingsSecretField(
+                            value = embedApiKey,
+                            onValueChange = {
+                                embedApiKey = it
+                                if (it.isNotBlank()) embedKeyHint = ""
+                            },
+                            placeholder = "Embedding API Key",
+                            visible = showEmbedKey,
+                            enabled = !embedReuse,
+                            trailingIcon = {
+                                ReMemosIconButton(
+                                    symbol = if (showEmbedKey) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
+                                    contentDescription = stringResource(
+                                        if (showEmbedKey) R.string.ai_hide_embed_key else R.string.ai_show_embed_key,
+                                    ),
+                                    iconSize = 20.dp,
+                                    enabled = !embedReuse,
+                                    onClick = { showEmbedKey = !showEmbedKey },
+                                )
+                            },
+                        )
+                        if (embedKeyHint.isNotBlank()) {
+                            Text(
+                                text = embedKeyHint,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.error,
                             )
                         }
-                    }
-                    SettingsTextField(
-                        value = embedBaseUrl,
-                        onValueChange = { updateEmbedBaseUrl(it) },
-                        label = "Embedding API Base URL",
-                        enabled = !embedReuse,
-                    )
-                    SettingsSecretField(
-                        value = embedApiKey,
-                        onValueChange = {
-                            embedApiKey = it
-                            if (it.isNotBlank()) embedKeyHint = ""
-                        },
-                        label = "Embedding API Key",
-                        visible = showEmbedKey,
-                        enabled = !embedReuse,
-                    )
-                    if (embedKeyHint.isNotBlank()) {
-                        Text(
-                            text = embedKeyHint,
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.error,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            text = if (showEmbedKey) "隐藏 Key" else "显示 Key",
-                            enabled = !embedReuse,
-                            onClick = { showEmbedKey = !showEmbedKey },
-                        )
-                    }
-                    SettingsTextField(
-                        value = embedModel,
-                        onValueChange = { embedModel = it },
-                        label = "Embedding 模型（例如 text-embedding-3-small / BAAI/bge-m3）",
-                    )
-                    TextButton(
-                        text = if (embedFetching) "正在拉取模型列表..." else "拉取模型列表",
-                        enabled = !embedFetching,
-                        onClick = {
-                            embedFetching = true
-                            embedFetchMessage = "正在拉取模型列表..."
-                            embedModels = emptyList()
-                            val base = if (embedReuse) chatBaseUrl else embedBaseUrl
-                            val key = if (embedReuse) chatApiKey else embedApiKey
-                            scope.launch {
-                                val result = services.aiConfigRepository.fetchModels(base, key)
-                                embedFetching = false
-                                result.onSuccess { models ->
-                                    embedModels = models
-                                    embedFetchMessage = "已获取 ${models.size} 个模型，点击下方选择："
-                                }.onFailure { error ->
-                                    embedFetchMessage = "拉取失败: ${sanitizeError(error.message, key)}"
+                        SettingsTextField(
+                            value = embedModel,
+                            onValueChange = { embedModel = it },
+                            placeholder = "Embedding 模型",
+                            trailingIcon = {
+                                if (embedFetching) {
+                                    Box(
+                                        modifier = Modifier.size(40.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                                    }
+                                } else {
+                                    ReMemosIconButton(
+                                        symbol = MiuixIcons.Symbol.Refresh,
+                                        contentDescription = stringResource(R.string.ai_fetch_models),
+                                        iconSize = 20.dp,
+                                        onClick = { fetchEmbedModels() },
+                                    )
                                 }
-                            }
-                        },
-                    )
-                    if (embedFetchMessage.isNotBlank()) {
-                        SettingsHint(embedFetchMessage)
-                    }
-                    if (embedModels.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            for (model in embedModels) {
-                                SettingsActionPill(
-                                    label = model,
-                                    selected = embedModel == model,
-                                    onClick = { embedModel = model },
-                                )
+                            },
+                        )
+                        if (embedFetchMessage.isNotBlank()) {
+                            SettingsHint(embedFetchMessage)
+                        }
+                        if (embedModels.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                for (model in embedModels) {
+                                    SettingsActionPill(
+                                        label = model,
+                                        selected = embedModel == model,
+                                        onClick = { embedModel = model },
+                                    )
+                                }
                             }
                         }
                     }
@@ -397,23 +472,32 @@ fun AiSettingsPage(
                         checked = embedImages,
                         onCheckedChange = { embedImages = it },
                     )
-                    TextButton(
-                        text = "保存 AI 配置",
-                        onClick = {
-                            scope.launch {
-                                if (buildAndSave(showMessage = true)) {
-                                    services.embeddingManager.refreshStats(accountKey)
-                                    services.embeddingManager.scheduleAuto(accountKey)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            text = "保存 AI 配置",
+                            onClick = {
+                                scope.launch {
+                                    if (buildAndSave(showMessage = true)) {
+                                        services.embeddingManager.refreshStats(accountKey)
+                                        services.embeddingManager.scheduleAuto(accountKey)
+                                    }
                                 }
-                            }
-                        },
-                    )
+                            },
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
             item(key = "ai-vector-store") {
                 SettingsSectionTitle("本地向量库")
-                SettingsCard {
+                SettingsPreferenceCard {
                     val stats = embedState.stats
                     val statsLine = if (stats.count > 0) {
                         "已索引 ${stats.count} 条笔记 · 向量维度 ${stats.dimension} · 模型 ${stats.model}"
@@ -424,71 +508,88 @@ fun AiSettingsPage(
                         title = "向量库状态",
                         summary = statsLine,
                     )
-                    if (embedState.progress.isNotBlank()) {
-                        SettingsHint(embedState.progress)
-                    }
-                    embedState.lastError?.let { error ->
-                        Text(
-                            text = error,
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.error,
-                        )
-                    }
-                    embedState.lastMessage?.let { message ->
-                        SettingsHint(message)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        TextButton(
-                            text = if (embedState.busy) "嵌入中..." else "增量嵌入新笔记",
-                            enabled = !embedState.busy,
-                            onClick = {
-                                scope.launch {
-                                    if (buildAndSave(showMessage = false)) {
-                                        val result = services.embeddingManager.startIncremental(
-                                            accountKey = accountKey,
-                                            forceAll = false,
-                                            auto = false,
-                                        )
-                                        if (result is com.brycewg.rememos.data.embedding.EmbeddingStart.NotConfigured) {
-                                            snackbarHostState.showSnackbar("请先配置 Embedding 模型与地址")
-                                        }
-                                    } else {
-                                        snackbarHostState.showSnackbar("保存 AI 配置失败，请重试")
-                                    }
-                                }
-                            },
-                        )
-                        TextButton(
-                            text = "重新嵌入全部",
-                            enabled = !embedState.busy,
-                            onClick = {
-                                scope.launch {
-                                    if (buildAndSave(showMessage = false)) {
-                                        pendingRebuildCount = services.embeddingManager.countEmbeddable(accountKey)
-                                    } else {
-                                        snackbarHostState.showSnackbar("保存 AI 配置失败，请重试")
-                                    }
-                                }
-                            },
-                        )
-                        TextButton(
-                            text = "清除向量库",
-                            enabled = !embedState.busy,
-                            onClick = {
-                                scope.launch {
-                                    services.embeddingManager.refreshStats(accountKey)
-                                    pendingClearCount = services.embeddingManager.state.value.stats.count
-                                }
-                            },
-                        )
-                        if (embedState.busy) {
-                            TextButton(
-                                text = "取消",
-                                onClick = { services.embeddingManager.cancelCurrent() },
+                        if (embedState.progress.isNotBlank()) {
+                            SettingsHint(embedState.progress)
+                        }
+                        embedState.lastError?.let { error ->
+                            Text(
+                                text = error,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.error,
                             )
+                        }
+                        embedState.lastMessage?.let { message ->
+                            SettingsHint(message)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(
+                                text = if (embedState.busy) "嵌入中..." else "增量嵌入新笔记",
+                                enabled = !embedState.busy,
+                                onClick = {
+                                    scope.launch {
+                                        if (buildAndSave(showMessage = false)) {
+                                            val result = services.embeddingManager.startIncremental(
+                                                accountKey = accountKey,
+                                                forceAll = false,
+                                                auto = false,
+                                            )
+                                            if (result is com.brycewg.rememos.data.embedding.EmbeddingStart.NotConfigured) {
+                                                snackbarHostState.showSnackbar("请先配置 Embedding 模型与地址")
+                                            }
+                                        } else {
+                                            snackbarHostState.showSnackbar("保存 AI 配置失败，请重试")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                text = "重新嵌入全部",
+                                enabled = !embedState.busy,
+                                onClick = {
+                                    scope.launch {
+                                        if (buildAndSave(showMessage = false)) {
+                                            pendingRebuildCount = services.embeddingManager.countEmbeddable(accountKey)
+                                        } else {
+                                            snackbarHostState.showSnackbar("保存 AI 配置失败，请重试")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                text = "清除向量库",
+                                enabled = !embedState.busy,
+                                onClick = {
+                                    scope.launch {
+                                        services.embeddingManager.refreshStats(accountKey)
+                                        pendingClearCount = services.embeddingManager.state.value.stats.count
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (embedState.busy) {
+                                TextButton(
+                                    text = "取消",
+                                    onClick = { services.embeddingManager.cancelCurrent() },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -507,8 +608,9 @@ fun AiSettingsPage(
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
-                        TextButton(
-                            text = "恢复默认预设",
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Reset,
+                            contentDescription = stringResource(R.string.ai_restore_presets),
                             onClick = {
                                 scope.launch {
                                     val ok = services.aiConfigRepository.savePolishPresets(defaultPolishPresets())
@@ -535,8 +637,10 @@ fun AiSettingsPage(
                                     color = MiuixTheme.colorScheme.onSurface,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    TextButton(
-                                        text = "编辑",
+                                    ReMemosIconButton(
+                                        symbol = MiuixIcons.Symbol.Edit,
+                                        contentDescription = stringResource(R.string.ai_edit_preset),
+                                        iconSize = 20.dp,
                                         onClick = {
                                             editingPresetId = preset.id
                                             presetNameInput = preset.name
@@ -544,8 +648,11 @@ fun AiSettingsPage(
                                         },
                                     )
                                     if (presets.size > 1) {
-                                        TextButton(
-                                            text = "删除",
+                                        ReMemosIconButton(
+                                            symbol = MiuixIcons.Symbol.Delete,
+                                            contentDescription = stringResource(R.string.ai_delete_preset),
+                                            iconSize = 20.dp,
+                                            tint = MiuixTheme.colorScheme.error,
                                             onClick = {
                                                 scope.launch {
                                                     val next = presets.filterNot { it.id == preset.id }
@@ -571,17 +678,17 @@ fun AiSettingsPage(
                     SettingsTextField(
                         value = presetNameInput,
                         onValueChange = { presetNameInput = it },
-                        label = "预设名称，例如：学术严谨 / 社交媒体",
+                        placeholder = "预设名称",
                     )
                     SettingsTextField(
                         value = presetPromptInput,
                         onValueChange = { presetPromptInput = it },
-                        label = "润色要求（Prompt）",
+                        placeholder = "润色要求（Prompt）",
                         multiline = true,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (editingPresetId.isNotBlank()) {
                             TextButton(
@@ -591,10 +698,13 @@ fun AiSettingsPage(
                                     presetNameInput = ""
                                     presetPromptInput = ""
                                 },
+                                modifier = Modifier.weight(1f),
                             )
                         }
                         TextButton(
                             text = if (editingPresetId.isBlank()) "新增预设" else "保存修改",
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 val name = presetNameInput.trim()
                                 val prompt = presetPromptInput.trim()
@@ -700,10 +810,11 @@ fun AiSettingsPage(
 private fun SettingsTextField(
     value: String,
     onValueChange: (String) -> Unit,
-    label: String,
+    placeholder: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     multiline: Boolean = false,
+    trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     val state = rememberTextFieldState(value)
     val latestValue by rememberUpdatedState(value)
@@ -721,17 +832,14 @@ private fun SettingsTextField(
             if (text != latestValue) latestOnValueChange(text)
         }
     }
-    TextField(
+    ReMemosTextField(
         state = state,
-        modifier = modifier.fillMaxWidth(),
-        label = label,
-        useLabelAsPlaceholder = true,
+        placeholder = placeholder,
+        modifier = modifier,
         enabled = enabled,
-        lineLimits = if (multiline) {
-            TextFieldLineLimits.MultiLine(minHeightInLines = 3)
-        } else {
-            TextFieldLineLimits.SingleLine
-        },
+        singleLine = !multiline,
+        minLines = if (multiline) 3 else 1,
+        trailingIcon = trailingIcon,
     )
 }
 
@@ -739,23 +847,47 @@ private fun SettingsTextField(
 private fun SettingsSecretField(
     value: String,
     onValueChange: (String) -> Unit,
-    label: String,
+    placeholder: String,
     visible: Boolean,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    trailingIcon: @Composable (() -> Unit)? = null,
 ) {
-    TextField(
-        value = TextFieldValue(value, selection = TextRange(value.length)),
-        onValueChange = { onValueChange(it.text) },
-        modifier = modifier.fillMaxWidth(),
-        label = label,
-        useLabelAsPlaceholder = true,
-        enabled = enabled,
-        visualTransformation = if (visible) {
-            VisualTransformation.None
+    val state = remember { TextFieldState(value) }
+    val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    LaunchedEffect(value) {
+        if (state.text.toString() != value) {
+            state.edit {
+                replace(0, length, value)
+                selection = TextRange(value.length)
+            }
+        }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collectLatest { text ->
+            if (text != latestValue) latestOnValueChange(text)
+        }
+    }
+    val maskTransformation = remember(visible) {
+        if (visible) {
+            null
         } else {
-            PasswordVisualTransformation()
-        },
+            OutputTransformation {
+                val currentLength = length
+                if (currentLength > 0) {
+                    replace(0, currentLength, "•".repeat(currentLength))
+                }
+            }
+        }
+    }
+    ReMemosTextField(
+        state = state,
+        placeholder = placeholder,
+        modifier = modifier,
+        enabled = enabled,
+        outputTransformation = maskTransformation,
+        trailingIcon = trailingIcon,
     )
 }
 

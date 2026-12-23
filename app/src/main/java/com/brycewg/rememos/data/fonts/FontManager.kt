@@ -4,7 +4,12 @@ import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import com.brycewg.rememos.domain.model.FONT_CATALOG
 import com.brycewg.rememos.domain.model.FontRole
 import com.brycewg.rememos.domain.model.FontSpec
@@ -126,8 +131,9 @@ class FontManager(
         }
         if (!fileLooksValid(file)) return null
         return try {
+            // Loading eagerly also rejects corrupt files here instead of during text layout.
             val typeface = Typeface.createFromFile(file)
-            val family = FontFamily(typeface)
+            val family = readWeightAxis(file)?.let { variableFamily(file, it) } ?: FontFamily(typeface)
             familyCache[trimmed] = CachedFamily(stamp, family)
             family
         } catch (_: Exception) {
@@ -135,6 +141,18 @@ class FontManager(
             null
         }
     }
+
+    @OptIn(ExperimentalTextApi::class)
+    private fun variableFamily(file: File, axis: WeightAxis): FontFamily = FontFamily(
+        axis.appWeights().map { weight ->
+            Font(
+                file = file,
+                weight = FontWeight(weight),
+                style = FontStyle.Normal,
+                variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
+            )
+        },
+    )
 
     fun displayNameFor(key: String): String {
         val trimmed = key.trim()

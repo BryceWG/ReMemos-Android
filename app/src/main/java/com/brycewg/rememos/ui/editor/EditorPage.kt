@@ -1,5 +1,6 @@
 package com.brycewg.rememos.ui.editor
 
+import com.brycewg.rememos.ui.components.ReMemosChip
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,9 +26,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -42,12 +47,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -66,7 +72,6 @@ import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.NEW_DRAFT_KEY
 import com.brycewg.rememos.domain.model.TextEditResult
-import com.brycewg.rememos.domain.model.PolishPreset
 import com.brycewg.rememos.domain.model.activeTagQuery
 import com.brycewg.rememos.domain.model.applyBoldEdit
 import com.brycewg.rememos.domain.model.applyCodeBlockEdit
@@ -79,10 +84,16 @@ import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
 import com.brycewg.rememos.ui.notes.formatFileSize
 import com.brycewg.rememos.ui.notes.visibilityLabel
 import com.brycewg.rememos.ui.services.LocalReMemosServices
-import com.brycewg.rememos.ui.theme.LocalReMemosTypography
+import com.brycewg.rememos.ui.components.visibilitySymbol
+import com.brycewg.rememos.ui.theme.editorContentTextStyle
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Checkbox
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
@@ -91,14 +102,30 @@ import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TooltipBox
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AiWriting
 import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
 import top.yukonga.miuix.kmp.icon.symbol.Show
+import top.yukonga.miuix.kmp.icon.symbol.Tags
+import top.yukonga.miuix.kmp.icon.symbol.Undo
+import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import com.brycewg.rememos.ui.components.DialogActionRow
+import com.brycewg.rememos.ui.components.DropdownItemIcon
+import com.brycewg.rememos.ui.components.GlyphIconButton
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -150,7 +177,6 @@ fun EditorPage(
     }
     val conflictCopiedMessage = stringResource(R.string.editor_conflict_copied)
     val lifecycleOwner = LocalLifecycleOwner.current
-    val typography = LocalReMemosTypography.current
     var initialTextSynced by remember(viewModel) { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -262,27 +288,32 @@ fun EditorPage(
                     }
                 },
                 actions = {
-                    IconButton(
+                    ReMemosIconButton(
+                        symbol = if (previewMode) MiuixIcons.Symbol.Edit else MiuixIcons.Symbol.Show,
+                        contentDescription = stringResource(
+                            if (previewMode) R.string.editor_preview_exit else R.string.editor_preview,
+                        ),
                         onClick = { previewMode = !previewMode },
                         enabled = inputEnabled,
-                    ) {
-                        Icon(
-                            painter = rememberSymbolPainter(
-                                if (previewMode) MiuixIcons.Symbol.Edit else MiuixIcons.Symbol.Show,
-                            ),
-                            contentDescription = stringResource(
-                                if (previewMode) R.string.editor_preview_exit else R.string.editor_preview,
-                            ),
+                    )
+                    if (state.isSaving) {
+                        IconButton(
+                            onClick = {},
+                            enabled = false,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Ok,
+                            contentDescription = stringResource(R.string.editor_save),
+                            onClick = { viewModel.save() },
+                            enabled = inputEnabled && state.importingAttachments == 0,
+                            tint = MiuixTheme.colorScheme.primary,
                         )
                     }
-                    TextButton(
-                        text = stringResource(
-                            if (state.isSaving) R.string.editor_saving else R.string.editor_save,
-                        ),
-                        onClick = { viewModel.save() },
-                        enabled = inputEnabled && state.importingAttachments == 0,
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
                 },
             )
         },
@@ -313,7 +344,7 @@ fun EditorPage(
                         text = stringResource(R.string.editor_draft_restored),
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 6.dp),
                     )
                 }
                 Box(
@@ -326,30 +357,36 @@ fun EditorPage(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
                                 text = stringResource(R.string.editor_preview_title),
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(start = 16.dp),
                             )
-                            if (state.content.isBlank()) {
-                                Text(
-                                    text = stringResource(R.string.editor_preview_empty),
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
-                            } else {
-                                MarkdownContent(
-                                    accountKey = accountKey,
-                                    name = "editor-preview-${name ?: NEW_DRAFT_KEY}",
-                                    content = state.content,
-                                    updateTimeEpochMs = 0L,
-                                    onTaskClick = { _, _ -> },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    tasksEnabled = false,
-                                )
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                insideMargin = PaddingValues(16.dp),
+                            ) {
+                                if (state.content.isBlank()) {
+                                    Text(
+                                        text = stringResource(R.string.editor_preview_empty),
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    )
+                                } else {
+                                    MarkdownContent(
+                                        accountKey = accountKey,
+                                        name = "editor-preview-${name ?: NEW_DRAFT_KEY}",
+                                        content = state.content,
+                                        updateTimeEpochMs = 0L,
+                                        onTaskClick = { _, _ -> },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        tasksEnabled = false,
+                                    )
+                                }
                             }
                             EditorAttachmentsPanel(
                                 existing = state.existingAttachments,
@@ -363,22 +400,14 @@ fun EditorPage(
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            TextField(
+                            EditorInputCard(
                                 state = textState,
+                                placeholder = stringResource(R.string.editor_placeholder),
+                                enabled = inputEnabled,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
-                                label = stringResource(R.string.editor_placeholder),
-                                useLabelAsPlaceholder = true,
-                                enabled = inputEnabled,
-                                textStyle = MiuixTheme.textStyles.body1.copy(
-                                    fontSize = typography.editorFontSizeSp,
-                                    lineHeight = (typography.editorFontSizeSp.value * 1.55f).sp,
-                                    fontFamily = typography.editorFontFamily
-                                        ?: MiuixTheme.textStyles.body1.fontFamily,
-                                ),
-                                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 10),
                             )
                             EditorAttachmentsPanel(
                                 existing = state.existingAttachments,
@@ -392,7 +421,7 @@ fun EditorPage(
                                     .fillMaxWidth()
                                     .heightIn(max = 180.dp)
                                     .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp),
+                                    .padding(horizontal = 12.dp),
                             )
                         }
                     }
@@ -407,124 +436,107 @@ fun EditorPage(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         tagSuggestions.forEach { tag ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                                    .clickable(enabled = inputEnabled) {
-                                        applyEdit(applyTagSuggestion(editorText, cursor, tag))
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = "#$tag",
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.primary,
-                                )
-                            }
+                            ReMemosChip(
+                                text = "#$tag",
+                                onClick = { applyEdit(applyTagSuggestion(editorText, cursor, tag)) },
+                                enabled = inputEnabled,
+                            )
                         }
                     }
                 }
 
                 if (!previewMode) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        EditorToolbarButton(
-                            label = stringResource(R.string.editor_toolbar_image),
-                            enabled = inputEnabled,
-                            onClick = {
-                                imagePicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                        )
-                        EditorToolbarButton(
-                            label = stringResource(R.string.editor_toolbar_file),
-                            enabled = inputEnabled,
-                            onClick = { filePicker.launch(arrayOf("*/*")) },
-                        )
-                        EditorToolbarButton(
-                            label = stringResource(R.string.editor_toolbar_task),
-                            enabled = inputEnabled,
-                            onClick = {
-                                applyEdit(applyTaskEdit(editorText, cursor, textState.selection.max))
-                            },
-                        )
-                        EditorToolbarButton(
-                            label = stringResource(R.string.editor_toolbar_tag),
-                            enabled = inputEnabled,
-                            onClick = {
-                                applyEdit(applyTagEdit(editorText, cursor, textState.selection.max))
-                            },
-                        )
-                        EditorToolbarButton(
-                            label = stringResource(R.string.editor_toolbar_bold),
-                            enabled = inputEnabled,
-                            onClick = {
-                                applyEdit(
-                                    applyBoldEdit(
-                                        editorText,
-                                        textState.selection.min,
-                                        textState.selection.max,
-                                    ),
-                                )
-                            },
-                        )
-                        EditorToolbarButton(
-                            label = stringResource(R.string.editor_toolbar_code),
-                            enabled = inputEnabled,
-                            onClick = {
-                                applyEdit(applyCodeBlockEdit(editorText, cursor, textState.selection.max))
-                            },
-                        )
-                        EditorToolbarButton(
-                            label = "AI 标签",
-                            enabled = inputEnabled && !state.aiBusy && !state.aiTagLoading,
-                            onClick = { viewModel.requestAiTagSuggestions() },
-                        )
-                        EditorToolbarButton(
-                            label = "AI 排版",
-                            enabled = inputEnabled && !state.aiBusy && !state.aiTagLoading,
-                            onClick = { viewModel.requestAiOptimizeFormat() },
-                        )
-                        EditorToolbarButton(
-                            label = "AI 润色",
-                            enabled = inputEnabled && !state.aiBusy && !state.aiTagLoading,
-                            onClick = { showPolishDialog = true },
-                        )
-                        if (state.aiBusy) {
+                    val aiMenuEnabled = inputEnabled && !state.aiBusy && !state.aiTagLoading
+                    val aiMenuEntry = DropdownEntry(
+                        items = listOf(
+                            DropdownItem(
+                                text = stringResource(R.string.editor_ai_tags),
+                                enabled = aiMenuEnabled,
+                                icon = { modifier -> DropdownItemIcon(MiuixIcons.Symbol.Tags, modifier) },
+                                onClick = { viewModel.requestAiTagSuggestions() },
+                            ),
+                            DropdownItem(
+                                text = stringResource(R.string.editor_ai_format),
+                                enabled = aiMenuEnabled,
+                                icon = { modifier -> DropdownItemIcon(MiuixIcons.Symbol.ListView, modifier) },
+                                onClick = { viewModel.requestAiOptimizeFormat() },
+                            ),
+                            DropdownItem(
+                                text = stringResource(R.string.editor_ai_polish),
+                                enabled = aiMenuEnabled,
+                                icon = { modifier -> DropdownItemIcon(MiuixIcons.Symbol.AiWriting, modifier) },
+                                onClick = { showPolishDialog = true },
+                            ),
+                        ),
+                    )
+                    EditorToolbarRow(
+                        enabled = inputEnabled,
+                        aiMenuEntry = aiMenuEntry,
+                        aiMenuEnabled = aiMenuEnabled,
+                        visibility = state.visibility,
+                        onImage = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        onFile = { filePicker.launch(arrayOf("*/*")) },
+                        onTask = {
+                            applyEdit(applyTaskEdit(editorText, cursor, textState.selection.max))
+                        },
+                        onTag = {
+                            applyEdit(applyTagEdit(editorText, cursor, textState.selection.max))
+                        },
+                        onBold = {
+                            applyEdit(
+                                applyBoldEdit(
+                                    editorText,
+                                    textState.selection.min,
+                                    textState.selection.max,
+                                ),
+                            )
+                        },
+                        onCode = {
+                            applyEdit(applyCodeBlockEdit(editorText, cursor, textState.selection.max))
+                        },
+                        onVisibility = { showVisibilityDialog = true },
+                    )
+                    if (state.aiBusy) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
                             Text(
                                 text = "${state.aiActionLabel}中...",
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
                             )
-                            EditorToolbarButton(
-                                label = "取消",
-                                enabled = true,
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.Close1,
+                                contentDescription = stringResource(R.string.editor_ai_cancel),
                                 onClick = { viewModel.cancelAiRequest() },
                             )
                         }
-                        val undo = state.aiUndo
-                        if (undo != null && !state.aiBusy) {
-                            EditorToolbarButton(
-                                label = "撤销${undo.actionLabel}",
-                                enabled = inputEnabled,
+                    }
+                    val undo = state.aiUndo
+                    if (undo != null && !state.aiBusy) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.Undo,
+                                contentDescription = stringResource(R.string.editor_ai_undo, undo.actionLabel),
                                 onClick = { viewModel.undoAiFormat() },
+                                enabled = inputEnabled,
                             )
                         }
-                        EditorToolbarButton(
-                            label = "${stringResource(R.string.editor_toolbar_visibility)} · ${
-                                visibilityLabel(state.visibility)
-                            }",
-                            enabled = inputEnabled,
-                            onClick = { showVisibilityDialog = true },
-                        )
                     }
                 }
             }
@@ -544,18 +556,25 @@ fun EditorPage(
                 MemosVisibility.PUBLIC,
             ).forEach { value ->
                 val selected = state.visibility.equals(value, ignoreCase = true)
-                TextButton(
-                    text = visibilityLabel(value),
+                RadioButtonPreference(
+                    title = visibilityLabel(value),
+                    selected = selected,
+                    startAction = {
+                        Icon(
+                            painter = rememberSymbolPainter(visibilitySymbol(value)),
+                            contentDescription = null,
+                            tint = if (selected) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
                     onClick = {
                         viewModel.onVisibilitySelected(value)
                         showVisibilityDialog = false
                     },
-                    colors = if (selected) {
-                        ButtonDefaults.textButtonColorsPrimary()
-                    } else {
-                        ButtonDefaults.textButtonColors()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -571,20 +590,18 @@ fun EditorPage(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            TextButton(
+            DialogActionRow(
                 text = stringResource(R.string.editor_conflict_overwrite),
+                primary = true,
                 onClick = { viewModel.overwriteConflict() },
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(
+            DialogActionRow(
                 text = stringResource(R.string.editor_conflict_discard),
                 onClick = { viewModel.discardAfterConflict() },
-                modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(
+            DialogActionRow(
                 text = stringResource(R.string.editor_conflict_copy),
                 onClick = {
                     clipboard.setPrimaryClip(ClipData.newPlainText("memo", state.content))
@@ -592,7 +609,6 @@ fun EditorPage(
                         snackbarHostState.showSnackbar(conflictCopiedMessage)
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -608,22 +624,27 @@ fun EditorPage(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            TextButton(
+            DialogActionRow(
                 text = stringResource(R.string.editor_discard_keep),
+                primary = true,
                 onClick = viewModel::keepDraftAndExit,
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(
-                text = stringResource(R.string.editor_discard_confirm),
-                onClick = viewModel::confirmDiscardAndExit,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
-            TextButton(
-                text = stringResource(R.string.editor_discard_cancel),
-                onClick = viewModel::dismissDiscardDialog,
-                modifier = Modifier.fillMaxWidth(),
-            )
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                TextButton(
+                    text = stringResource(R.string.editor_discard_cancel),
+                    onClick = viewModel::dismissDiscardDialog,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = stringResource(R.string.editor_discard_confirm),
+                    onClick = viewModel::confirmDiscardAndExit,
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 
@@ -640,13 +661,12 @@ fun EditorPage(
         ) {
             val presets = aiConfig.effectivePolishPresets()
             for (preset in presets) {
-                TextButton(
+                DialogActionRow(
                     text = preset.name,
                     onClick = {
                         showPolishDialog = false
                         viewModel.requestAiPolish(preset)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             TextButton(
@@ -691,23 +711,27 @@ fun EditorPage(
                     ) {
                         for (suggestion in state.aiTagSuggestions) {
                             val checked = suggestion.tag in state.aiTagSelected
-                            Box(
+                            Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
                                         if (checked) {
-                                            MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            MiuixTheme.colorScheme.tertiaryContainer
                                         } else {
-                                            MiuixTheme.colorScheme.surfaceContainer
+                                            MiuixTheme.colorScheme.secondaryContainer
                                         },
                                     )
                                     .clickable { viewModel.toggleAiTag(suggestion.tag) }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
+                                Checkbox(
+                                    state = if (checked) ToggleableState.On else ToggleableState.Off,
+                                    onClick = null,
+                                )
                                 Text(
-                                    text = "${if (checked) "✓" else "○"} #${suggestion.tag} · ${
-                                        if (suggestion.existing) "已有" else "新"
-                                    }",
+                                    text = "#${suggestion.tag} · ${if (suggestion.existing) "已有" else "新"}",
                                     style = MiuixTheme.textStyles.footnote1,
                                     color = if (checked) {
                                         MiuixTheme.colorScheme.primary
@@ -723,9 +747,11 @@ fun EditorPage(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    text = "重新生成",
+                ReMemosIconButton(
+                    symbol = MiuixIcons.Symbol.Refresh,
+                    contentDescription = stringResource(R.string.editor_ai_regenerate),
                     enabled = !state.aiTagLoading,
                     onClick = { viewModel.requestAiTagSuggestions() },
                 )
@@ -738,6 +764,7 @@ fun EditorPage(
                     enabled = !state.aiTagLoading && state.aiTagSuggestions.isNotEmpty(),
                     onClick = viewModel::applySelectedAiTags,
                     colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -781,29 +808,151 @@ fun EditorPage(
     }
 }
 
+/**
+ * Editor input area: top-aligned BasicTextField inside a card (no gray field background), with a
+ * same-style placeholder. Kept public for the instrumented top-alignment/font-scale tests.
+ */
 @Composable
-private fun EditorToolbarButton(
-    label: String,
+fun EditorInputCard(
+    state: TextFieldState,
+    placeholder: String,
     enabled: Boolean,
-    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
-    val color = if (enabled) {
-        MiuixTheme.colorScheme.onSurface
-    } else {
-        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center,
+    val contentStyle = editorContentTextStyle().copy(color = MiuixTheme.colorScheme.onSurface)
+    val placeholderStyle = editorContentTextStyle().copy(
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+    )
+    Card(
+        modifier = modifier,
+        insideMargin = PaddingValues(16.dp),
     ) {
-        Text(
-            text = label,
-            style = MiuixTheme.textStyles.footnote1,
-            color = color,
-            maxLines = 1,
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (state.text.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = placeholderStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.TopStart),
+                )
+            }
+            BasicTextField(
+                state = state,
+                modifier = Modifier.fillMaxSize(),
+                enabled = enabled,
+                textStyle = contentStyle,
+                cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1),
+                onTextLayout = if (onTextLayout != null) {
+                    { getResult -> getResult()?.let { onTextLayout(it) } }
+                } else {
+                    null
+                },
+            )
+        }
+    }
+}
+
+/** Eight equal-width editor toolbar actions; kept public so the large-font layout test can target it. */
+@Composable
+fun EditorToolbarRow(
+    enabled: Boolean,
+    aiMenuEntry: DropdownEntry,
+    aiMenuEnabled: Boolean,
+    visibility: String,
+    onImage: () -> Unit,
+    onFile: () -> Unit,
+    onTask: () -> Unit,
+    onTag: () -> Unit,
+    onBold: () -> Unit,
+    onCode: () -> Unit,
+    onVisibility: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val visibilityValue = visibility.uppercase()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ReMemosIconButton(
+            symbol = MiuixIcons.Symbol.Image,
+            contentDescription = stringResource(R.string.editor_toolbar_image),
+            enabled = enabled,
+            onClick = onImage,
+            modifier = Modifier.weight(1f),
+        )
+        ReMemosIconButton(
+            symbol = MiuixIcons.Symbol.File,
+            contentDescription = stringResource(R.string.editor_toolbar_file),
+            enabled = enabled,
+            onClick = onFile,
+            modifier = Modifier.weight(1f),
+        )
+        ReMemosIconButton(
+            symbol = MiuixIcons.Symbol.SelectAll,
+            contentDescription = stringResource(R.string.editor_toolbar_task),
+            enabled = enabled,
+            onClick = onTask,
+            modifier = Modifier.weight(1f),
+        )
+        ReMemosIconButton(
+            symbol = MiuixIcons.Symbol.Tags,
+            contentDescription = stringResource(R.string.editor_toolbar_tag),
+            enabled = enabled,
+            onClick = onTag,
+            modifier = Modifier.weight(1f),
+        )
+        GlyphIconButton(
+            glyph = "B",
+            contentDescription = stringResource(R.string.editor_toolbar_bold),
+            enabled = enabled,
+            bold = true,
+            onClick = onBold,
+            modifier = Modifier.weight(1f),
+        )
+        GlyphIconButton(
+            glyph = "</>",
+            contentDescription = stringResource(R.string.editor_toolbar_code),
+            enabled = enabled,
+            monospace = true,
+            onClick = onCode,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            TooltipBox(text = stringResource(R.string.editor_ai_menu)) {
+                OverlayIconDropdownMenu(
+                    entry = aiMenuEntry,
+                    enabled = aiMenuEnabled,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.AiWriting),
+                        contentDescription = stringResource(R.string.editor_ai_menu),
+                    )
+                }
+            }
+        }
+        ReMemosIconButton(
+            symbol = visibilitySymbol(visibility),
+            contentDescription = stringResource(
+                R.string.editor_visibility_state,
+                visibilityLabel(visibility),
+            ),
+            enabled = enabled,
+            tint = if (visibilityValue == "PUBLIC") {
+                MiuixTheme.colorScheme.primary
+            } else {
+                MiuixTheme.colorScheme.onSurface
+            },
+            onClick = onVisibility,
+            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -829,15 +978,15 @@ private fun EditorAttachmentsPanel(
                 text = stringResource(R.string.editor_existing_attachments),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = Modifier.padding(start = 16.dp, top = 4.dp),
             )
             existing.forEach { attachment ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(MiuixTheme.colorScheme.surfaceContainer)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -866,9 +1015,9 @@ private fun EditorAttachmentsPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MiuixTheme.colorScheme.surfaceContainer)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
@@ -912,15 +1061,19 @@ private fun EditorAttachmentsPanel(
                         attachment.status != DraftAttachmentStatus.UPLOADING &&
                         attachment.status != DraftAttachmentStatus.PENDING
                     ) {
-                        CompactTextButton(
-                            label = stringResource(R.string.editor_attachment_retry),
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Refresh,
+                            contentDescription = stringResource(R.string.editor_attachment_retry),
                             enabled = inputEnabled,
+                            iconSize = 18.dp,
                             onClick = { onRetry(attachment.id) },
                         )
                     }
-                    CompactTextButton(
-                        label = stringResource(R.string.editor_attachment_remove),
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.Close1,
+                        contentDescription = stringResource(R.string.editor_attachment_remove),
                         enabled = inputEnabled,
+                        iconSize = 18.dp,
                         onClick = { onRemove(attachment.id) },
                     )
                 }
@@ -936,29 +1089,5 @@ private fun EditorAttachmentsPanel(
             }
         }
         Spacer(Modifier.height(4.dp))
-    }
-}
-
-@Composable
-private fun CompactTextButton(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-    ) {
-        Text(
-            text = label,
-            style = MiuixTheme.textStyles.footnote1,
-            color = if (enabled) {
-                MiuixTheme.colorScheme.primary
-            } else {
-                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
-            },
-        )
     }
 }

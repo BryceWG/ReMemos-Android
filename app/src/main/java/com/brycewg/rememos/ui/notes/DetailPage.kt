@@ -3,19 +3,18 @@ package com.brycewg.rememos.ui.notes
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,7 +26,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -43,24 +41,39 @@ import com.brycewg.rememos.data.repository.EditorDraftRepository
 import com.brycewg.rememos.data.repository.MemoMutationService
 import com.brycewg.rememos.data.repository.MemoTaskToggleService
 import com.brycewg.rememos.domain.model.formatMemoDate
+import com.brycewg.rememos.ui.components.DropdownItemIcon
+import com.brycewg.rememos.ui.components.visibilitySymbol
+import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.markdown.MarkdownContent
+import com.brycewg.rememos.ui.theme.noteContentTextStyle
 import com.brycewg.rememos.ui.share.ShareCardDialog
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TooltipBox
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Pin
+import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.icon.symbol.Unpin
+import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -135,39 +148,104 @@ fun DetailPage(
                 title = stringResource(R.string.detail_title),
                 expandable = false,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                            contentDescription = stringResource(R.string.back),
-                        )
-                    }
+                    ReMemosIconButton(
+                        symbol = MiuixIcons.Symbol.Back,
+                        contentDescription = stringResource(R.string.back),
+                        onClick = onBack,
+                    )
                 },
                 actions = {
                     loadedMemo?.let { memo ->
-                        TextButton(
-                            text = "分享图片",
+                        ReMemosIconButton(
+                            symbol = MiuixIcons.Symbol.Share,
+                            contentDescription = stringResource(R.string.detail_share),
                             onClick = { showShareDialog = true },
+                            enabled = !isMutating,
                         )
-                        IconButton(
-                            onClick = {
-                                clipboard.setPrimaryClip(ClipData.newPlainText("memo", memo.content))
-                                scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
-                            },
-                            enabled = memo.content.isNotEmpty(),
-                        ) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
-                                contentDescription = stringResource(R.string.detail_copy_body),
-                            )
-                        }
                         if (memo.canModify) {
-                            IconButton(
+                            ReMemosIconButton(
+                                symbol = MiuixIcons.Symbol.Edit,
+                                contentDescription = stringResource(R.string.detail_edit),
                                 onClick = onEdit,
                                 enabled = !isMutating,
-                            ) {
+                            )
+                        }
+                        val moreItems = buildList {
+                            add(
+                                DropdownItem(
+                                    text = stringResource(R.string.detail_copy_body),
+                                    enabled = memo.content.isNotEmpty(),
+                                    icon = { modifier -> DropdownItemIcon(MiuixIcons.Symbol.Copy, modifier) },
+                                    onClick = {
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("memo", memo.content))
+                                        scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
+                                    },
+                                ),
+                            )
+                            if (memo.canModify) {
+                                add(
+                                    DropdownItem(
+                                        text = stringResource(
+                                            if (memo.pinned) R.string.detail_unpin else R.string.detail_pin,
+                                        ),
+                                        enabled = !isMutating,
+                                        icon = { modifier ->
+                                            DropdownItemIcon(
+                                                if (memo.pinned) MiuixIcons.Symbol.Unpin else MiuixIcons.Symbol.Pin,
+                                                modifier,
+                                            )
+                                        },
+                                        onClick = { viewModel.setPinned(!memo.pinned) },
+                                    ),
+                                )
+                                add(
+                                    DropdownItem(
+                                        text = stringResource(R.string.detail_visibility),
+                                        enabled = !isMutating,
+                                        icon = { modifier ->
+                                            DropdownItemIcon(visibilitySymbol(memo.visibility), modifier)
+                                        },
+                                        onClick = { showVisibilityDialog = true },
+                                    ),
+                                )
+                                val archived = memo.state.equals(MemosState.ARCHIVED, ignoreCase = true)
+                                add(
+                                    DropdownItem(
+                                        text = stringResource(
+                                            if (archived) R.string.detail_unarchive else R.string.detail_archive,
+                                        ),
+                                        enabled = !isMutating,
+                                        icon = { modifier ->
+                                            DropdownItemIcon(
+                                                if (archived) MiuixIcons.Symbol.Reset else MiuixIcons.Symbol.Folder,
+                                                modifier,
+                                            )
+                                        },
+                                        onClick = { viewModel.setArchived(!archived) },
+                                    ),
+                                )
+                                add(
+                                    DropdownItem(
+                                        text = stringResource(R.string.detail_delete),
+                                        enabled = !isMutating,
+                                        icon = { modifier ->
+                                            DropdownItemIcon(
+                                                MiuixIcons.Symbol.Delete,
+                                                modifier,
+                                                MiuixTheme.colorScheme.error,
+                                            )
+                                        },
+                                        onClick = { showDeleteDialog = true },
+                                    ),
+                                )
+                            }
+                        }
+                        val moreEntry = DropdownEntry(items = moreItems)
+                        TooltipBox(text = stringResource(R.string.detail_more)) {
+                            OverlayIconDropdownMenu(entry = moreEntry) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
-                                    contentDescription = stringResource(R.string.detail_edit),
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                                    contentDescription = stringResource(R.string.detail_more),
                                 )
                             }
                         }
@@ -182,7 +260,7 @@ fun DetailPage(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (val current = state) {
@@ -196,18 +274,11 @@ fun DetailPage(
                 }
                 is DetailUiState.Loaded -> DetailContent(
                     memo = current.memo,
-                    isMutating = isMutating,
                     onTaskClick = viewModel::toggleTask,
                     onOpenImage = { _, index ->
                         lightboxIndex = index
                         lightboxOpen = true
                     },
-                    onTogglePin = { viewModel.setPinned(!current.memo.pinned) },
-                    onToggleArchive = {
-                        viewModel.setArchived(current.memo.state != MemosState.ARCHIVED)
-                    },
-                    onVisibilityClick = { showVisibilityDialog = true },
-                    onDeleteClick = { showDeleteDialog = true },
                 )
             }
         }
@@ -263,18 +334,25 @@ fun DetailPage(
                 MemosVisibility.PUBLIC,
             ).forEach { value ->
                 val selected = visibility.equals(value, ignoreCase = true)
-                TextButton(
-                    text = visibilityLabel(value),
+                RadioButtonPreference(
+                    title = visibilityLabel(value),
+                    selected = selected,
+                    startAction = {
+                        Icon(
+                            painter = rememberSymbolPainter(visibilitySymbol(value)),
+                            contentDescription = null,
+                            tint = if (selected) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
                     onClick = {
                         showVisibilityDialog = false
                         viewModel.setVisibility(value)
                     },
-                    colors = if (selected) {
-                        ButtonDefaults.textButtonColorsPrimary()
-                    } else {
-                        ButtonDefaults.textButtonColors()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -295,75 +373,15 @@ fun DetailPage(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailContent(
     memo: MemoUiModel,
-    isMutating: Boolean,
     onTaskClick: (line: Int, checked: Boolean) -> Unit,
     onOpenImage: (List<MemoAttachmentUiModel>, Int) -> Unit,
-    onTogglePin: () -> Unit,
-    onToggleArchive: () -> Unit,
-    onVisibilityClick: () -> Unit,
-    onDeleteClick: () -> Unit,
 ) {
     val images = remember(memo.attachments) { memo.attachments.filter { it.isImage } }
     val files = remember(memo.attachments) { memo.attachments.filterNot { it.isImage } }
-    if (memo.pinned) {
-        Text(
-            text = stringResource(R.string.notes_pinned),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.primary,
-        )
-    }
-    if (memo.state.equals(MemosState.ARCHIVED, ignoreCase = true)) {
-        Text(
-            text = stringResource(R.string.notes_archived_title),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-    }
-    Text(
-        text = formatMemoDate(memo.displayTimeEpochMs),
-        style = MiuixTheme.textStyles.footnote1,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-    )
-    if (memo.canModify) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            TextButton(
-                text = stringResource(
-                    if (memo.pinned) R.string.detail_unpin else R.string.detail_pin,
-                ),
-                onClick = onTogglePin,
-                enabled = !isMutating,
-            )
-            TextButton(
-                text = stringResource(
-                    if (memo.state.equals(MemosState.ARCHIVED, ignoreCase = true)) {
-                        R.string.detail_unarchive
-                    } else {
-                        R.string.detail_archive
-                    },
-                ),
-                onClick = onToggleArchive,
-                enabled = !isMutating,
-            )
-            TextButton(
-                text = stringResource(R.string.detail_visibility),
-                onClick = onVisibilityClick,
-                enabled = !isMutating,
-            )
-            TextButton(
-                text = stringResource(R.string.detail_delete),
-                onClick = onDeleteClick,
-                enabled = !isMutating,
-            )
-        }
-    }
+    MemoMetaRow(memo = memo, modifier = Modifier.padding(horizontal = 16.dp))
     Card(
         modifier = Modifier.fillMaxWidth(),
         insideMargin = PaddingValues(16.dp),
@@ -371,7 +389,7 @@ private fun DetailContent(
         if (memo.content.isBlank()) {
             Text(
                 text = stringResource(R.string.notes_empty_content),
-                style = MiuixTheme.textStyles.body1,
+                style = noteContentTextStyle(MiuixTheme.textStyles.body1),
                 color = MiuixTheme.colorScheme.onSurface,
             )
         } else {
@@ -385,51 +403,27 @@ private fun DetailContent(
                 tasksEnabled = memo.canEditTasks,
             )
         }
-    }
-    if (images.isNotEmpty()) {
-        ImageAttachmentGrid(
-            images = images,
-            onOpenImage = onOpenImage,
-        )
-    }
-    if (files.isNotEmpty()) {
-        FileAttachments(files = files)
-    }
-    if (memo.tags.isNotEmpty()) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            memo.tags.forEach { tag ->
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = "#$tag",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.primary,
-                    )
-                }
-            }
+        if (images.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            ImageAttachmentGrid(
+                images = images,
+                onOpenImage = onOpenImage,
+            )
+        }
+        if (files.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            FileAttachments(files = files)
         }
     }
-    Text(
-        text = memoMetaLine(memo),
-        style = MiuixTheme.textStyles.footnote1,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-    )
-    val updated = remember(memo.updateTimeEpochMs) {
-        formatMemoDate(memo.updateTimeEpochMs)
-    }
-    if (updated.isNotBlank()) {
+    if (memo.updateTimeEpochMs > 0L && memo.updateTimeEpochMs != memo.createTimeEpochMs) {
+        val updated = remember(memo.updateTimeEpochMs) {
+            formatMemoDate(memo.updateTimeEpochMs)
+        }
         Text(
             text = stringResource(R.string.detail_updated_at, updated),
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 16.dp),
         )
     }
 }

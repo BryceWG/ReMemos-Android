@@ -1,5 +1,13 @@
 package com.brycewg.rememos.ui.notes
 
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.basic.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,15 +51,22 @@ fun CollapsibleMarkdown(
     modifier: Modifier = Modifier,
     tasksEnabled: Boolean = true,
     maxCollapsedHeight: Dp? = null,
+    onOverflowChanged: (Boolean) -> Unit = {},
 ) {
     val typography = com.brycewg.rememos.ui.theme.LocalReMemosTypography.current
+    val latestOverflowCallback = androidx.compose.runtime.rememberUpdatedState(onOverflowChanged)
+    val overflowReporter = androidx.compose.runtime.remember {
+        object {
+            var last: Boolean? = null
+        }
+    }
     val effectiveCollapseHeight = maxCollapsedHeight
         ?: typography.collapseHeightDp.coerceAtLeast(0).dp
     val density = LocalDensity.current
     val thresholdPx = with(density) { effectiveCollapseHeight.roundToPx() }
     val surfaceColor = MiuixTheme.colorScheme.surfaceContainer
-    val borderColor = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.28f)
-    val textColor = MiuixTheme.colorScheme.onSurfaceSecondary
+    val borderColor = MiuixTheme.colorScheme.dividerLine
+    val textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val background = MiuixTheme.colorScheme.surfaceContainer
 
     SubcomposeLayout(modifier = modifier.fillMaxWidth().clipToBounds()) { constraints ->
@@ -71,6 +86,10 @@ fun CollapsibleMarkdown(
         }
         val contentHeight = contentPlaceables.maxOfOrNull { it.height } ?: 0
         val overflow = shouldCollapseContent(contentHeight, thresholdPx)
+        if (overflowReporter.last != overflow) {
+            overflowReporter.last = overflow
+            latestOverflowCallback.value(overflow)
+        }
         if (!overflow) {
             return@SubcomposeLayout layout(width, contentHeight) {
                 contentPlaceables.forEach { it.placeRelative(0, 0) }
@@ -140,16 +159,25 @@ private fun CollapseToggleButton(
     textColor: Color,
     onClick: () -> Unit,
 ) {
-    Box(
+    Row(
         modifier = Modifier
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(background)
             .border(1.dp, borderColor, RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        Icon(
+            painter = rememberSymbolPainter(
+                if (expanded) MiuixIcons.Symbol.CollapseList else MiuixIcons.Symbol.ExpandList,
+            ),
+            contentDescription = null,
+            tint = textColor,
+            modifier = Modifier.size(12.dp),
+        )
         Text(
             text = stringResource(if (expanded) R.string.notes_collapse else R.string.notes_expand),
             style = MiuixTheme.textStyles.footnote1,
