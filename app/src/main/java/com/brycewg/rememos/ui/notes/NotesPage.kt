@@ -145,6 +145,9 @@ fun NotesPage(
     contentPadding: PaddingValues = PaddingValues(),
     navigationBarVisible: Boolean = true,
     onAtListTop: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
+    drawerTagActionTarget: String? = null,
+    onDrawerTagActionTargetChange: (String?) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val expandedNames by viewModel.expandedNames.collectAsStateWithLifecycle()
@@ -165,7 +168,6 @@ fun NotesPage(
     val context = LocalContext.current
     val services = LocalReMemosServices.current
     val updateState by services.updateManager.state.collectAsStateWithLifecycle()
-    var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var lightboxMemoName by rememberSaveable { mutableStateOf<String?>(null) }
     var lightboxIndex by rememberSaveable { mutableIntStateOf(0) }
     var showBatchTagsDialog by rememberSaveable { mutableStateOf(false) }
@@ -178,7 +180,6 @@ fun NotesPage(
     val removeState = rememberTextFieldState()
     val oldState = rememberTextFieldState()
     val newState = rememberTextFieldState()
-    var tagActionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var tagRenameTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var tagDeleteTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
@@ -226,8 +227,7 @@ fun NotesPage(
             listState.scrollToItem(0)
         }
     }
-    BackHandler(enabled = drawerOpen) { drawerOpen = false }
-    BackHandler(enabled = !drawerOpen && uiState.batchMode) { viewModel.exitBatchMode() }
+    BackHandler(enabled = uiState.batchMode) { viewModel.exitBatchMode() }
 
     val nearListEnd by remember {
         derivedStateOf {
@@ -331,7 +331,7 @@ fun NotesPage(
                             ReMemosIconButton(
                                 symbol = MiuixIcons.Symbol.Menu,
                                 contentDescription = stringResource(R.string.notes_open_drawer),
-                                onClick = { drawerOpen = true },
+                                onClick = onOpenDrawer,
                             )
                         }
                     },
@@ -596,48 +596,6 @@ fun NotesPage(
             )
         }
 
-        // Side drawer overlay
-        if (drawerOpen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .clickable { drawerOpen = false },
-            )
-        }
-        AnimatedVisibility(
-            visible = drawerOpen,
-            enter = slideInHorizontally { -it },
-            exit = slideOutHorizontally { -it },
-            modifier = Modifier.align(Alignment.CenterStart),
-        ) {
-            NotesDrawer(
-                accountUsername = accountUsername,
-                uiState = uiState,
-                dateCounts = dateCounts,
-                collapsedTags = collapsedTags,
-                lastSyncedText = lastSyncedText,
-                contentPadding = contentPadding,
-                onClose = { drawerOpen = false },
-                onRefresh = viewModel::refresh,
-                onSelectView = {
-                    viewModel.selectView(it)
-                    drawerOpen = false
-                },
-                onToggleTag = {
-                    viewModel.toggleTag(it)
-                    drawerOpen = false
-                },
-                onToggleTagExpanded = viewModel::toggleTagExpanded,
-                onExpandAllTags = viewModel::expandAllTags,
-                onCollapseAllTags = viewModel::collapseAllTags,
-                onToggleDate = {
-                    viewModel.toggleDate(it)
-                    drawerOpen = false
-                },
-                onTagMore = { tagActionTarget = it },
-            )
-        }
     }
 
     if (lightboxMemoName != null && lightboxImages.isNotEmpty()) {
@@ -860,13 +818,13 @@ fun NotesPage(
     }
 
     // Drawer tag action dialogs
-    val actionTag = tagActionTarget
+    val actionTag = drawerTagActionTarget
     OverlayDialog(
         show = actionTag != null,
         title = if (actionTag != null) "#$actionTag" else "标签操作",
         summary = "选择标签操作",
-        onDismissRequest = { tagActionTarget = null },
-        renderInRootScaffold = false,
+        onDismissRequest = { onDrawerTagActionTargetChange(null) },
+        renderInRootScaffold = true,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             DialogActionRow(
@@ -874,7 +832,7 @@ fun NotesPage(
                 primary = true,
                 onClick = {
                     tagRenameTarget = actionTag
-                    tagActionTarget = null
+                    onDrawerTagActionTargetChange(null)
                 },
             )
             DialogActionRow(
@@ -882,12 +840,12 @@ fun NotesPage(
                 destructive = true,
                 onClick = {
                     tagDeleteTarget = actionTag
-                    tagActionTarget = null
+                    onDrawerTagActionTargetChange(null)
                 },
             )
             TextButton(
                 text = "取消",
-                onClick = { tagActionTarget = null },
+                onClick = { onDrawerTagActionTargetChange(null) },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -913,7 +871,7 @@ fun NotesPage(
         title = "重命名标签 #$renameTag",
         summary = "将批量修改包含该标签的笔记正文；代码块与行内代码中的 #文字 不会改变。\n$renameScopeText",
         onDismissRequest = { tagRenameTarget = null },
-        renderInRootScaffold = false,
+        renderInRootScaffold = true,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -978,7 +936,7 @@ fun NotesPage(
         title = "删除标签 #$deleteTag",
         summary = "将从包含该标签的笔记正文中移除；代码块与行内代码中的 #文字 不会改变。\n$deleteScopeText",
         onDismissRequest = { tagDeleteTarget = null },
-        renderInRootScaffold = false,
+        renderInRootScaffold = true,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),

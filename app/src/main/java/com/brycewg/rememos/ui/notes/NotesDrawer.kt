@@ -5,8 +5,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,7 +80,6 @@ fun NotesDrawer(
     dateCounts: Map<String, Int>,
     collapsedTags: Set<String>,
     lastSyncedText: String,
-    contentPadding: PaddingValues,
     onClose: () -> Unit,
     onRefresh: () -> Unit,
     onSelectView: (MemoViewPreset) -> Unit,
@@ -83,6 +89,7 @@ fun NotesDrawer(
     onCollapseAllTags: () -> Unit,
     onToggleDate: (String) -> Unit,
     onTagMore: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val zone = remember { ZoneId.systemDefault() }
     var calYear by rememberSaveable { mutableIntStateOf(LocalDate.now().year) }
@@ -92,11 +99,15 @@ fun NotesDrawer(
     val busy = uiState.batchBusy
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxHeight()
-            .fillMaxWidth(0.86f)
             .background(MiuixTheme.colorScheme.surface)
-            .padding(bottom = contentPadding.calculateBottomPadding())
+            .windowInsetsPadding(
+                WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top),
+            )
+            .windowInsetsPadding(
+                WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom),
+            )
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

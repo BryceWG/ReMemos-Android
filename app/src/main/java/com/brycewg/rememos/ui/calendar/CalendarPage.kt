@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -163,6 +164,7 @@ fun CalendarPage(
                                 text = label,
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -192,45 +194,52 @@ fun CalendarPage(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(86.dp)
+                                            .height(52.dp)
                                             .clip(RoundedCornerShape(9.dp))
                                             .background(cellBg)
                                             .clickable { calendarViewModel.selectDate(dateKey) }
-                                            .padding(horizontal = 5.dp, vertical = 4.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            .padding(horizontal = 3.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Text(
-                                                text = day.dayOfMonth.toString(),
-                                                style = MiuixTheme.textStyles.footnote1,
-                                                color = when {
-                                                    isSelected -> MiuixTheme.colorScheme.primary
-                                                    isToday -> MiuixTheme.colorScheme.onSurface
-                                                    inMonth -> MiuixTheme.colorScheme.onSurface
-                                                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f)
-                                                },
-                                                fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                            )
-                                            if (names.isNotEmpty()) {
+                                        Text(
+                                            text = day.dayOfMonth.toString(),
+                                            style = MiuixTheme.textStyles.footnote1,
+                                            color = when {
+                                                isSelected -> MiuixTheme.colorScheme.primary
+                                                isToday -> MiuixTheme.colorScheme.onSurface
+                                                inMonth -> MiuixTheme.colorScheme.onSurface
+                                                else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f)
+                                            },
+                                            fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                        if (names.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .height(16.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(
+                                                        if (isSelected) {
+                                                            MiuixTheme.colorScheme.primary
+                                                        } else {
+                                                            MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                        },
+                                                    )
+                                                    .padding(horizontal = 4.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
                                                 Text(
-                                                    text = "${names.size}条",
-                                                    style = MiuixTheme.textStyles.footnote1,
-                                                    color = MiuixTheme.colorScheme.primary,
+                                                    text = names.size.toString(),
+                                                    style = MiuixTheme.textStyles.footnote2,
+                                                    color = if (isSelected) {
+                                                        MiuixTheme.colorScheme.onPrimary
+                                                    } else {
+                                                        MiuixTheme.colorScheme.primary
+                                                    },
+                                                    maxLines = 1,
                                                 )
                                             }
-                                        }
-                                        names.take(2).forEach { name ->
-                                            Text(
-                                                text = state.snippets[name].orEmpty(),
-                                                style = MiuixTheme.textStyles.footnote1,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
                                         }
                                     }
                                 }

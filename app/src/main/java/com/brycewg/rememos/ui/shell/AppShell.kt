@@ -2,17 +2,29 @@ package com.brycewg.rememos.ui.shell
 
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -25,7 +37,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -48,7 +62,9 @@ import com.brycewg.rememos.domain.model.AccountInfo
 import com.brycewg.rememos.domain.model.AppThemeMode
 import com.brycewg.rememos.ui.attachments.AttachmentsPage
 import com.brycewg.rememos.ui.calendar.CalendarPage
+import com.brycewg.rememos.ui.notes.NotesDrawer
 import com.brycewg.rememos.ui.notes.NotesPage
+import com.brycewg.rememos.ui.notes.formatLastSyncedText
 import com.brycewg.rememos.ui.notes.NotesViewModel
 import com.brycewg.rememos.ui.settings.SettingsGroup
 import com.brycewg.rememos.ui.settings.SettingsPage
@@ -111,6 +127,11 @@ fun AppShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val notesUiState by notesViewModel.uiState.collectAsStateWithLifecycle()
+    val dateCounts by notesViewModel.dateCounts.collectAsStateWithLifecycle()
+    val collapsedTags by notesViewModel.collapsedTags.collectAsStateWithLifecycle()
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var drawerTagActionTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val lastSyncedText = formatLastSyncedText(notesUiState.lastSyncedAtEpochMs)
     val context = LocalContext.current
     val accessibilityManager = remember(context) {
         context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
@@ -169,6 +190,7 @@ fun AppShell(
     LaunchedEffect(talkBackEnabled) {
         if (talkBackEnabled) showNavigation()
     }
+    BackHandler(enabled = drawerOpen) { drawerOpen = false }
     LaunchedEffect(pendingMessage) {
         val message = pendingMessage ?: return@LaunchedEffect
         onPendingMessageShown()
@@ -219,6 +241,7 @@ fun AppShell(
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(nestedScrollConnection),
+                    userScrollEnabled = !drawerOpen && !notesUiState.batchMode,
                     overscrollEffect = null,
                 ) { index ->
                     when (destinations[index]) {
@@ -232,6 +255,9 @@ fun AppShell(
                             contentPadding = pageContentPadding,
                             navigationBarVisible = navVisible,
                             onAtListTop = { showNavigation() },
+                            onOpenDrawer = { drawerOpen = true },
+                            drawerTagActionTarget = drawerTagActionTarget,
+                            onDrawerTagActionTargetChange = { drawerTagActionTarget = it },
                         )
                         ShellDestination.Calendar -> CalendarPage(
                             account = account,
@@ -278,6 +304,61 @@ fun AppShell(
                     .fillMaxWidth(0.9f),
                 visible = navVisible && !notesUiState.batchMode,
             )
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val drawerWidth = minOf(360.dp, maxWidth * 0.86f)
+                AnimatedVisibility(
+                    visible = drawerOpen,
+                    enter = fadeIn(animationSpec = tween(260)),
+                    exit = fadeOut(animationSpec = tween(260)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.36f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { drawerOpen = false },
+                            ),
+                    )
+                }
+                AnimatedVisibility(
+                    visible = drawerOpen,
+                    enter = slideInHorizontally(animationSpec = tween(260)) { -it },
+                    exit = slideOutHorizontally(animationSpec = tween(260)) { -it },
+                    modifier = Modifier.align(Alignment.CenterStart),
+                ) {
+                    NotesDrawer(
+                        accountUsername = account.displayName.ifBlank { account.username },
+                        uiState = notesUiState,
+                        dateCounts = dateCounts,
+                        collapsedTags = collapsedTags,
+                        lastSyncedText = lastSyncedText,
+                        onClose = { drawerOpen = false },
+                        onRefresh = notesViewModel::refresh,
+                        onSelectView = {
+                            notesViewModel.selectView(it)
+                            drawerOpen = false
+                        },
+                        onToggleTag = {
+                            notesViewModel.toggleTag(it)
+                            drawerOpen = false
+                        },
+                        onToggleTagExpanded = notesViewModel::toggleTagExpanded,
+                        onExpandAllTags = notesViewModel::expandAllTags,
+                        onCollapseAllTags = notesViewModel::collapseAllTags,
+                        onToggleDate = {
+                            notesViewModel.toggleDate(it)
+                            drawerOpen = false
+                        },
+                        onTagMore = { drawerTagActionTarget = it },
+                        modifier = Modifier
+                            .width(drawerWidth)
+                            .fillMaxHeight(),
+                    )
+                }
+            }
         }
     }
 }
