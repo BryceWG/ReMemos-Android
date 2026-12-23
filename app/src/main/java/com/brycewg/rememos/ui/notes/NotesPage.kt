@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -22,7 +23,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,13 +50,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +80,7 @@ import com.brycewg.rememos.ui.components.ReMemosIconButton
 import com.brycewg.rememos.ui.components.RememosCheckboxRow
 import com.brycewg.rememos.ui.services.LocalReMemosServices
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -133,6 +143,8 @@ fun NotesPage(
     onNewMemo: () -> Unit,
     onOpenSearch: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
+    navigationBarVisible: Boolean = true,
+    onAtListTop: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val expandedNames by viewModel.expandedNames.collectAsStateWithLifecycle()
@@ -142,6 +154,13 @@ fun NotesPage(
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }
+            .distinctUntilChanged()
+            .collect { atTop -> if (atTop) onAtListTop() }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val services = LocalReMemosServices.current
@@ -284,7 +303,12 @@ fun NotesPage(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MiuixTheme.colorScheme.surface,
-            snackbarHost = { SnackbarHost(state = snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(
+                    state = snackbarHostState,
+                    modifier = Modifier.padding(bottom = contentPadding.calculateBottomPadding() + 64.dp),
+                )
+            },
             topBar = {
                 TopAppBar(
                     title = if (uiState.batchMode) {
@@ -535,10 +559,15 @@ fun NotesPage(
         }
 
         if (!uiState.isArchivedView && !uiState.batchMode) {
+            val fabShift by animateDpAsState(
+                targetValue = if (navigationBarVisible) 0.dp else 56.dp,
+                label = "notesFabShift",
+            )
             FloatingActionButton(
                 onClick = onNewMemo,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
+                    .offset { IntOffset(0, fabShift.roundToPx()) }
                     .padding(
                         end = 16.dp,
                         bottom = contentPadding.calculateBottomPadding() + 8.dp,
@@ -556,7 +585,6 @@ fun NotesPage(
             BatchActionBar(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 uiState = uiState,
-                contentPadding = contentPadding,
                 onTags = { showBatchTagsDialog = true },
                 onVisibility = { showBatchVisibilityDialog = true },
                 onPin = { showBatchPinDialog = true },
@@ -1122,7 +1150,6 @@ private fun viewLabel(view: MemoViewPreset): String = when (view) {
 private fun BatchActionBar(
     modifier: Modifier = Modifier,
     uiState: NotesUiState,
-    contentPadding: PaddingValues,
     onTags: () -> Unit,
     onVisibility: () -> Unit,
     onPin: () -> Unit,
@@ -1131,13 +1158,22 @@ private fun BatchActionBar(
     onDelete: () -> Unit,
 ) {
     val enabled = !uiState.batchBusy
+    val density = LocalDensity.current
+    val bottomInset = with(density) {
+        maxOf(
+            12.dp,
+            WindowInsets.navigationBars.getBottom(this).toDp(),
+            WindowInsets.displayCutout.getBottom(this).toDp(),
+            WindowInsets.captionBar.getBottom(this).toDp(),
+        )
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(
                 start = 8.dp,
                 end = 8.dp,
-                bottom = contentPadding.calculateBottomPadding() + 4.dp,
+                bottom = bottomInset + 8.dp,
             ),
         insideMargin = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
     ) {

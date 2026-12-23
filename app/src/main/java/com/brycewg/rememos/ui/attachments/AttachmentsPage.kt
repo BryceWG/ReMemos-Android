@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +51,7 @@ import com.brycewg.rememos.ui.notes.ImageLightbox
 import com.brycewg.rememos.ui.notes.MemoAttachmentUiModel
 import com.brycewg.rememos.ui.notes.formatFileSize
 import com.brycewg.rememos.ui.notes.toMemoAttachmentUiModel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -74,6 +76,7 @@ fun AttachmentsPage(
     clientProvider: () -> MemosApiClient?,
     onOpenDetail: (String) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
+    onAtListTop: () -> Unit = {},
 ) {
     val viewModel: AttachmentsViewModel = viewModel(
         key = "attachments-${account.accountKey()}",
@@ -82,6 +85,13 @@ fun AttachmentsPage(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }
+            .distinctUntilChanged()
+            .collect { atTop -> if (atTop) onAtListTop() }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     var lightboxIndex by rememberSaveable { mutableIntStateOf(-1) }
     var filterTab by rememberSaveable { mutableIntStateOf(0) }
@@ -126,7 +136,12 @@ fun AttachmentsPage(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MiuixTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(state = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                state = snackbarHostState,
+                modifier = Modifier.padding(bottom = contentPadding.calculateBottomPadding()),
+            )
+        },
         topBar = {
             TopAppBar(
                 title = stringResource(R.string.attachments_title),
@@ -147,6 +162,7 @@ fun AttachmentsPage(
             onRefresh = viewModel::refresh,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+            refreshTextStyle = MiuixTheme.textStyles.footnote1,
         ) {
             LazyColumn(
                 state = listState,

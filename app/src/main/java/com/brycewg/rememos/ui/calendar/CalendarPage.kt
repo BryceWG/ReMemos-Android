@@ -13,15 +13,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +58,7 @@ import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
 import top.yukonga.miuix.kmp.icon.symbol.OnThisDay
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.YearMonth
 
 @Composable
@@ -65,6 +69,7 @@ fun CalendarPage(
     onOpenDetail: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
+    onAtListTop: () -> Unit = {},
 ) {
     val calendarViewModel: CalendarViewModel = viewModel(
         key = "calendar-${account.accountKey()}",
@@ -84,6 +89,14 @@ fun CalendarPage(
     }
     var lightboxMemoName by rememberSaveable { mutableStateOf<String?>(null) }
     var lightboxIndex by rememberSaveable { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }
+            .distinctUntilChanged()
+            .collect { atTop -> if (atTop) onAtListTop() }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -103,6 +116,7 @@ fun CalendarPage(
         },
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding() + contentPadding.calculateTopPadding(),

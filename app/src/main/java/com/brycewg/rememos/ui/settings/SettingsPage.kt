@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -28,6 +30,7 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import kotlinx.coroutines.flow.distinctUntilChanged
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
@@ -40,9 +43,17 @@ fun SettingsPage(
     onLogout: suspend () -> LogoutResult,
     onOpenGroup: (SettingsGroup) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
+    onAtListTop: () -> Unit = {},
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }
+            .distinctUntilChanged()
+            .collect { atTop -> if (atTop) onAtListTop() }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
