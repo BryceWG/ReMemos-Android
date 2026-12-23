@@ -152,153 +152,155 @@ fun AppRoot(
         null
     }
 
-    NavDisplay(
-        backStack = backStack,
-        modifier = Modifier.fillMaxSize(),
-        onBack = popBack,
-    ) {
-        entry<Route.Login> {
-            LoginPage(
-                onLogin = { serverUrl, token ->
-                    accountRepository.login(serverUrl, token)
-                },
-            )
-        }
-        entry<Route.Shell> {
-            val account = (state as? AuthState.LoggedIn)?.account ?: return@entry
-            val vm = notesViewModel ?: return@entry
-            AppShell(
-                themePreferences = themePreferences,
-                onThemeModeChange = onThemeModeChange,
-                onMonetEnabledChange = onMonetEnabledChange,
-                account = account,
-                notesViewModel = vm,
-                memoLocalStore = memoLocalStore,
-                clientProvider = { accountRepository.currentClient() },
-                drafts = drafts,
-                onLogout = { accountRepository.logout() },
-                onOpenDetail = { name ->
-                    val next = Route.Detail(name)
-                    if (next !in backStack) backStack.add(next)
-                },
-                onOpenEditor = { name ->
-                    val next = Route.Editor(name)
-                    if (next !in backStack) backStack.add(next)
-                },
-                onNewMemo = {
-                    val next = Route.Editor(null)
-                    if (next !in backStack) backStack.add(next)
-                },
-                onOpenSearch = {
-                    if (Route.Search !in backStack) backStack.add(Route.Search)
-                },
-                onOpenSettingsGroup = { group ->
-                    val next = Route.SettingsGroup(group.id)
-                    if (next !in backStack) backStack.add(next)
-                },
-                pendingMessage = pendingMessage,
-                onPendingMessageShown = { pendingMessage = null },
-            )
-        }
-        entry<Route.SettingsGroup> { route ->
-            val account = (state as? AuthState.LoggedIn)?.account
-            val group = SettingsGroup.fromId(route.groupId)
-            if (account == null || group == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MiuixTheme.colorScheme.surface),
+    RootOverlayHost {
+        NavDisplay(
+            backStack = backStack,
+            modifier = Modifier.fillMaxSize(),
+            onBack = popBack,
+        ) {
+            entry<Route.Login> {
+                LoginPage(
+                    onLogin = { serverUrl, token ->
+                        accountRepository.login(serverUrl, token)
+                    },
                 )
-            } else {
-                SettingsSubpagePage(
-                    group = group,
+            }
+            entry<Route.Shell> {
+                val account = (state as? AuthState.LoggedIn)?.account ?: return@entry
+                val vm = notesViewModel ?: return@entry
+                AppShell(
                     themePreferences = themePreferences,
                     onThemeModeChange = onThemeModeChange,
                     onMonetEnabledChange = onMonetEnabledChange,
                     account = account,
+                    notesViewModel = vm,
+                    memoLocalStore = memoLocalStore,
+                    clientProvider = { accountRepository.currentClient() },
                     drafts = drafts,
                     onLogout = { accountRepository.logout() },
-                    onBack = popBack,
-                )
-            }
-        }
-        entry<Route.Detail> { route ->
-            val account = (state as? AuthState.LoggedIn)?.account
-            if (account == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MiuixTheme.colorScheme.surface),
-                )
-            } else {
-                DetailPage(
-                    accountKey = account.accountKey(),
-                    name = route.name,
-                    baseUrl = account.serverUrl,
-                    authorName = account.displayName.ifBlank { "@${account.username}" },
-                    currentUserResource = account.userResource(),
-                    localStore = memoLocalStore,
-                    taskToggleService = taskToggleService,
-                    mutationService = mutationService,
-                    drafts = drafts,
-                    fileStore = fileStore,
-                    clientProvider = { accountRepository.currentClient() },
-                    onBack = popBack,
-                    onEdit = {
-                        val next = Route.Editor(route.name)
-                        if (next !in backStack) backStack.add(next)
-                    },
-                    onDeleted = { message ->
-                        popBack()
-                        pendingMessage = message
-                    },
-                )
-            }
-        }
-        entry<Route.Editor> { route ->
-            val account = (state as? AuthState.LoggedIn)?.account
-            if (account == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MiuixTheme.colorScheme.surface),
-                )
-            } else {
-                EditorPage(
-                    accountKey = account.accountKey(),
-                    serverUrl = account.serverUrl,
-                    currentUserResource = account.userResource(),
-                    name = route.name,
-                    localStore = memoLocalStore,
-                    drafts = drafts,
-                    fileStore = fileStore,
-                    mutationService = mutationService,
-                    uploadService = uploadService,
-                    clientProvider = { accountRepository.currentClient() },
-                    defaultVisibility = userPreferences.defaultVisibility,
-                    defaultPreview = userPreferences.composerPreview,
-                    onBack = popBack,
-                )
-            }
-        }
-        entry<Route.Search> {
-            val account = (state as? AuthState.LoggedIn)?.account
-            if (account == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MiuixTheme.colorScheme.surface),
-                )
-            } else {
-                SearchPage(
-                    account = account,
-                    localStore = memoLocalStore,
-                    onBack = popBack,
                     onOpenDetail = { name ->
                         val next = Route.Detail(name)
                         if (next !in backStack) backStack.add(next)
                     },
+                    onOpenEditor = { name ->
+                        val next = Route.Editor(name)
+                        if (next !in backStack) backStack.add(next)
+                    },
+                    onNewMemo = {
+                        val next = Route.Editor(null)
+                        if (next !in backStack) backStack.add(next)
+                    },
+                    onOpenSearch = {
+                        if (Route.Search !in backStack) backStack.add(Route.Search)
+                    },
+                    onOpenSettingsGroup = { group ->
+                        val next = Route.SettingsGroup(group.id)
+                        if (next !in backStack) backStack.add(next)
+                    },
+                    pendingMessage = pendingMessage,
+                    onPendingMessageShown = { pendingMessage = null },
                 )
+            }
+            entry<Route.SettingsGroup> { route ->
+                val account = (state as? AuthState.LoggedIn)?.account
+                val group = SettingsGroup.fromId(route.groupId)
+                if (account == null || group == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MiuixTheme.colorScheme.surface),
+                    )
+                } else {
+                    SettingsSubpagePage(
+                        group = group,
+                        themePreferences = themePreferences,
+                        onThemeModeChange = onThemeModeChange,
+                        onMonetEnabledChange = onMonetEnabledChange,
+                        account = account,
+                        drafts = drafts,
+                        onLogout = { accountRepository.logout() },
+                        onBack = popBack,
+                    )
+                }
+            }
+            entry<Route.Detail> { route ->
+                val account = (state as? AuthState.LoggedIn)?.account
+                if (account == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MiuixTheme.colorScheme.surface),
+                    )
+                } else {
+                    DetailPage(
+                        accountKey = account.accountKey(),
+                        name = route.name,
+                        baseUrl = account.serverUrl,
+                        authorName = account.displayName.ifBlank { "@${account.username}" },
+                        currentUserResource = account.userResource(),
+                        localStore = memoLocalStore,
+                        taskToggleService = taskToggleService,
+                        mutationService = mutationService,
+                        drafts = drafts,
+                        fileStore = fileStore,
+                        clientProvider = { accountRepository.currentClient() },
+                        onBack = popBack,
+                        onEdit = {
+                            val next = Route.Editor(route.name)
+                            if (next !in backStack) backStack.add(next)
+                        },
+                        onDeleted = { message ->
+                            popBack()
+                            pendingMessage = message
+                        },
+                    )
+                }
+            }
+            entry<Route.Editor> { route ->
+                val account = (state as? AuthState.LoggedIn)?.account
+                if (account == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MiuixTheme.colorScheme.surface),
+                    )
+                } else {
+                    EditorPage(
+                        accountKey = account.accountKey(),
+                        serverUrl = account.serverUrl,
+                        currentUserResource = account.userResource(),
+                        name = route.name,
+                        localStore = memoLocalStore,
+                        drafts = drafts,
+                        fileStore = fileStore,
+                        mutationService = mutationService,
+                        uploadService = uploadService,
+                        clientProvider = { accountRepository.currentClient() },
+                        defaultVisibility = userPreferences.defaultVisibility,
+                        defaultPreview = userPreferences.composerPreview,
+                        onBack = popBack,
+                    )
+                }
+            }
+            entry<Route.Search> {
+                val account = (state as? AuthState.LoggedIn)?.account
+                if (account == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MiuixTheme.colorScheme.surface),
+                    )
+                } else {
+                    SearchPage(
+                        account = account,
+                        localStore = memoLocalStore,
+                        onBack = popBack,
+                        onOpenDetail = { name ->
+                            val next = Route.Detail(name)
+                            if (next !in backStack) backStack.add(next)
+                        },
+                    )
+                }
             }
         }
     }

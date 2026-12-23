@@ -1,6 +1,7 @@
 package com.brycewg.rememos
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -51,6 +52,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A task first started by an installer or adb does not match the launcher's intent, so some
+        // launchers stack a fresh MainActivity on top. Drop it and reveal the page left behind.
+        if (!isTaskRoot &&
+            intent.action == Intent.ACTION_MAIN &&
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+        ) {
+            finish()
+            return
+        }
         enableEdgeToEdge()
         setContent {
             val koin = remember { GlobalContext.get() }
